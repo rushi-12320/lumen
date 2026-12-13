@@ -132,7 +132,7 @@ function lineChart(points, series, { h = 200, fmtY = v => fmt(v, 0) } = {}) {
   const ymax = Math.max(...ys, ...series.filter(s => s.ref !== undefined).map(s => s.ref)) * 1.1 || 1;
   const x = i => L + (i * (W - L - R)) / Math.max(1, points.length - 1), y = v => T + (H - T - B) * (1 - v / ymax);
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">`;
-  for (let k = 0; k <= 4; k++) { const v = (k * ymax) / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#262e38"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${esc(fmtY(v))}</text>`; }
+  for (let k = 0; k <= 4; k++) { const v = (k * ymax) / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${esc(fmtY(v))}</text>`; }
   for (const se of series) {
     if (se.ref !== undefined) { s += `<line x1="${L}" x2="${W - R}" y1="${y(se.ref)}" y2="${y(se.ref)}" stroke="${se.color}" stroke-dasharray="5 4"/>`; continue; }
     if (se.bars) {
@@ -1059,6 +1059,11 @@ function openPalette() {
 function closePalette() { const p = $("#palette"); if (p) p.remove(); }
 $("#drawer-bg").onclick = closeDrawer;
 $("#menu").onclick = () => $("#side").classList.toggle("on");
+$("#theme").onclick = () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("lumenTheme", t); } catch { /* */ }
+};
 $("#operator").value = store.get("operator", "");
 $("#operator").oninput = e => store.set("operator", e.target.value.trim());
 $("#project").onchange = async e => { store.set("project", e.target.value); await refreshStatus(); route(); };

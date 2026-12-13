@@ -357,3 +357,44 @@ pre.txt.tall { max-height: 70vh; }
 
 a.brand-name { display: block; color: inherit; text-decoration: none; }
 
+
+/* ------------------------------------------------------------------ light theme (default): clean, paper-white, black actions */
+html[data-theme="light"] {
+  --bg: #f7f6f2; --panel: #ffffff; --panel2: #f2f1ec; --line: #e6e4dd; --line2: #d6d3c9;
+  --text: #17191e; --muted: #5d636e; --faint: #8b919b;
+  --amber: #4b5bd6; --ok: #12876a; --bad: #cf3b3b; --warn: #a86b0c; --info: #2c6db0; --violet: #7350d0;
+  --ok-bg: rgba(18,135,106,.10); --bad-bg: rgba(207,59,59,.09); --warn-bg: rgba(200,140,20,.12);
+  --info-bg: rgba(44,109,176,.08); --violet-bg: rgba(115,80,208,.09);
+  --r: 6px;
+  color-scheme: light;
+}
+html[data-theme="light"] body { -webkit-font-smoothing: antialiased; }
+html[data-theme="light"] .side { background: #fbfaf7; }
+html[data-theme="light"] nav a { color: #3f444d; padding: 6px 10px; }
+html[data-theme="light"] nav a:hover { background: #efeee9; }
+html[data-theme="light"] nav a.on { background: #ebeae4; color: var(--text); box-shadow: none; font-weight: 600; }
+html[data-theme="light"] nav .grp { color: var(--faint); font-weight: 600; }
+html[data-theme="light"] .top { background: rgba(255,255,255,.92); backdrop-filter: blur(6px); }
+html[data-theme="light"] .chip { background: #fff; }
+html[data-theme="light"] .card { box-shadow: 0 1px 2px rgba(20,20,30,.04); }
+html[data-theme="light"] button.btn, html[data-theme="light"] a.btn { background: #fff; border-color: var(--line2); color: var(--text); }
+html[data-theme="light"] button.btn:hover, html[data-theme="light"] a.btn:hover { border-color: var(--text); }
+html[data-theme="light"] button.btn.primary, html[data-theme="light"] a.btn.primary,
+html[data-theme="light"] .seg button.on { background: var(--text); border-color: var(--text); color: #fff; }
+html[data-theme="light"] button.btn.primary:hover, html[data-theme="light"] a.btn.primary:hover { filter: none; background: #000; }
+html[data-theme="light"] button.btn.danger { color: var(--bad); border-color: rgba(207,59,59,.5); }
+html[data-theme="light"] button.btn.good { color: var(--ok); border-color: rgba(18,135,106,.5); }
+html[data-theme="light"] .step-n { background: var(--text); color: #fff; }
+html[data-theme="light"] input, html[data-theme="light"] select, html[data-theme="light"] textarea { background: #fff; }
+html[data-theme="light"] th { background: #faf9f6; }
+html[data-theme="light"] .demo-banner { background: #eef1ff; border-color: #c9d0fb; }
+html[data-theme="light"] .ticker b { color: var(--amber); }
+html[data-theme="light"] .drawer-bg { background: rgba(20,20,30,.22); }
+html[data-theme="light"] .palette-bg { background: rgba(20,20,30,.28); }
+html[data-theme="light"] .palette, html[data-theme="light"] .tourbar { box-shadow: 0 18px 50px rgba(20,20,40,.18); }
+html[data-theme="light"] .drawer { box-shadow: -12px 0 40px rgba(20,20,40,.12); }
+html[data-theme="light"] .j-s { color: #127055; }
+html[data-theme="light"] .msg.me { border-color: rgba(44,109,176,.3); }
+html[data-theme="light"] .c-PASS { background: rgba(18,135,106,.35); }
+html[data-theme="light"] .hero h1 { letter-spacing: -.5px; }
+.theme-btn { font-size: 15px; line-height: 1; }
