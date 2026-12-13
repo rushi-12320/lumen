@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from . import agents, approvals, cloud, db, evals, evaluators, events, ingest, ledger, llm_gate, metrics, otlp, playground, prompts, \
-    redteam, sandbox, sdkdist, simulator
+from . import agents, approvals, cloud, db, evals, evaluators, events, explore, feedback, ingest, ledger, llm_gate, metrics, otlp, \
+    playground, prompts, redteam, sandbox, sdkdist, simulator, topics
 from .guardrails import DEFAULT_POLICY, authorize, get_policy, set_policy
 
 STATIC = os.path.join(os.path.dirname(__file__), "..", "static")
@@ -247,6 +247,22 @@ def v1_experiment(body: V1ExpIn, pid=Depends(key_project), c=Depends(conn)):
     return {"experiment": res["id"], "summary": res["summary"], "gate": g}
 
 
+@app.post("/v1/scores")
+def v1_scores(body: dict, pid=Depends(key_project), c=Depends(conn)):
+    """Your app's own scores, e.g. {"trace_id": ..., "name": "user_feedback", "value": 1, "comment": "..."} or {"scores": [...]}.
+    A score may arrive before its trace."""
+    items = body.get("scores") if isinstance(body.get("scores"), list) else [body]
+    if not items or len(items) > 1000 or not all(isinstance(s, dict) for s in items):
+        raise HTTPException(400, "send 1-1000 scores")
+    try:
+        out = feedback.add_scores(c, pid, items, "api", str(body.get("by") or "app")[:64])
+    except feedback.NotFound as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"added": len(out), "ids": [s["id"] for s in out]}
+
+
 # ================================================================== /api (console)
 @app.get("/api/meta")
 def meta():
@@ -320,35 +336,76 @@ def overview(project: str, hours: float = 24, c=Depends(conn)):
             "open_incidents": db.one(c, "SELECT COUNT(*) n FROM incidents WHERE project_id=? AND status='open'", (project,))["n"],
             "pending_proposals": db.one(c, "SELECT COUNT(*) n FROM proposals WHERE project_id=? AND status='pending_approval'", (project,))["n"],
             "pending_llm": db.one(c, "SELECT COUNT(*) n FROM llm_requests WHERE status='pending'")["n"],
+            "pending_reviews": feedback.queue_counts(c, project)["pending"],
             "ledger": {"ok": chain["ok"], "count": chain["count"], "merkle_root": chain["merkle_root"]},
             "agents_paused": get_policy(c)["agents_paused"], "llm": llm_gate.config(c), "last_run": lr,
             "production_prompts": {p["name"]: p["version"] for p in db.rows(c, "SELECT name, version FROM prompt_labels WHERE project_id=? AND label='production'", (project,))}}
 
 
+def _explore_args(request: Request):
+    """Filter-panel selections arrive as repeated or comma-separated parameters: names=a,b&models=x."""
+    qp = request.query_params
+    sel = {}
+    for k, param in (("name", "names"), ("model", "models"), ("status", "statuses"), ("version", "versions")):
+        vals = [v for raw in qp.getlist(param) for v in raw.split(",") if v]
+        if vals:
+            sel[k] = vals[:50]
+    return sel
+
+
+def _explore(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except explore.QueryError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/traces")
-def traces(project: str, limit: int = 50, offset: int = 0, name: str = None, model: str = None, status: str = None,
-           failed: bool = False, injection: bool = False, pii: bool = False, prompt_version: str = None, q: str = None, c=Depends(conn)):
-    sql, args = "SELECT * FROM traces WHERE project_id=?", [project]
-    for k, v in (("name", name), ("model", model), ("status", status), ("prompt_version", prompt_version)):
-        if v:
-            sql += f" AND {k}=?"
-            args.append(v)
-    if failed:
-        sql += " AND eval_passed=0 AND status='ok'"
-    if injection:
-        sql += " AND injection=1"
-    if pii:
-        sql += " AND id IN (SELECT trace_id FROM evals WHERE evaluator='pii_leak' AND passed=0)"
-    if q:
-        sql += " AND (input LIKE ? OR output LIKE ? OR id LIKE ? OR user_id LIKE ?)"
-        args += [f"%{q}%"] * 4
-    total = db.one(c, sql.replace("SELECT *", "SELECT COUNT(*) n"), args)["n"]
-    items = db.rows(c, sql + " ORDER BY ts DESC LIMIT ? OFFSET ?", args + [limit, offset])
+def traces(request: Request, project: str, limit: int = 50, offset: int = 0, name: str = None, model: str = None, status: str = None,
+           failed: bool = False, injection: bool = False, pii: bool = False, prompt_version: str = None, q: str = None,
+           query: str = None, hours: float = None, sort: str = "time", c=Depends(conn)):
+    legacy = {"name": name, "model": model, "status": status, "prompt_version": prompt_version, "failed": failed,
+              "injection": injection, "pii": pii, "q": q}
+    w, args = _explore(explore.where, project, hours, query, _explore_args(request), legacy=legacy)
+    order = {"latency": "t.latency_ms DESC", "cost": "t.cost DESC", "tokens": "(COALESCE(t.tokens_in,0)+COALESCE(t.tokens_out,0)) DESC"}.get(sort, "t.ts DESC")
+    total = db.one(c, f"SELECT COUNT(*) n FROM traces t WHERE {w}", args)["n"]
+    items = db.rows(c, f"SELECT t.* FROM traces t WHERE {w} ORDER BY {order}, t.id LIMIT ? OFFSET ?", args + [max(1, min(limit, 500)), max(0, offset)])
+    sc = feedback.scores_for(c, project, [t["id"] for t in items])
     for t in items:
         t["eval_failed"] = db.jl(t["eval_failed"], [])
         t["input"] = (t["input"] or "")[:160]
         t["output"] = (t["output"] or "")[:160]
+        t["scores"] = [{"name": s["name"], "value": s["value"], "source": s["source"]} for s in sc.get(t["id"], [])]
     return {"total": total, "items": items}
+
+
+@app.get("/api/traces/facets")
+def traces_facets(request: Request, project: str, query: str = None, hours: float = None, c=Depends(conn)):
+    return _explore(explore.facets, c, project, hours, query, _explore_args(request))
+
+
+@app.get("/api/traces/histogram")
+def traces_histogram(request: Request, project: str, query: str = None, hours: float = None, c=Depends(conn)):
+    return _explore(explore.histogram, c, project, hours, query, _explore_args(request))
+
+
+@app.get("/api/topics")
+def topics_list(project: str, hours: float = 24, route: str = None, c=Depends(conn)):
+    _proj(c, project)
+    return topics.topics(c, project, hours, route)
+
+
+@app.get("/api/scores/summary")
+def scores_summary(project: str, c=Depends(conn)):
+    """Every score name with its count, average and sources, plus the latest scores."""
+    names = db.rows(c, "SELECT name, COUNT(*) n, ROUND(AVG(value), 4) avg, MIN(value) min, MAX(value) max, "
+                       "SUM(source='human') human, SUM(source='api') api, SUM(value<0.5) low, MAX(created_at) last "
+                       "FROM scores WHERE project_id=? GROUP BY name ORDER BY n DESC", (project,))
+    recent = db.rows(c, "SELECT s.*, t.name route, t.input FROM scores s LEFT JOIN traces t ON t.id=s.trace_id WHERE s.project_id=? "
+                        "ORDER BY s.created_at DESC LIMIT 100", (project,))
+    for r in recent:
+        r["input"] = (r["input"] or "")[:140]
+    return {"names": names, "recent": recent}
 
 
 @app.get("/api/traces/{tid}")
@@ -394,9 +451,84 @@ def trace(tid: str, c=Depends(conn)):
                     )},
                     "incident": incident,
                 })
+    review = db.one(c, "SELECT status, reason FROM review_queue WHERE project_id=? AND trace_id=?", (t["project_id"], tid))
     return {"trace": t, "spans": spans,
             "evals": db.rows(c, "SELECT evaluator, score, passed, detail FROM evals WHERE trace_id=? ORDER BY evaluator", (tid,)),
-            "causes": causes}
+            "causes": causes, "scores": feedback.scores_for(c, t["project_id"], [tid]).get(tid, []), "review": review}
+
+
+# ------------------------------------------------------------------ sessions, users, scores, human review
+def _nf(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except feedback.NotFound as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/sessions")
+def sessions_list(project: str, q: str = None, user: str = None, limit: int = 50, offset: int = 0, c=Depends(conn)):
+    return feedback.sessions(c, project, q, user, limit, offset)
+
+
+@app.get("/api/sessions/{sid:path}")
+def session_get(sid: str, project: str, c=Depends(conn)):
+    return _nf(feedback.session, c, project, sid)
+
+
+@app.get("/api/users")
+def users_list(project: str, q: str = None, sort: str = "last", limit: int = 50, offset: int = 0, c=Depends(conn)):
+    return feedback.users(c, project, q, limit, offset, sort)
+
+
+@app.get("/api/users/{uid:path}")
+def user_get(uid: str, project: str, c=Depends(conn)):
+    return _nf(feedback.user, c, project, uid)
+
+
+class ScoreIn(BaseModel):
+    project: str
+    trace_id: str
+    name: str = "human_review"
+    value: float
+    comment: str = ""
+    by: str
+
+
+@app.post("/api/scores")
+def score_add(body: ScoreIn, c=Depends(conn)):
+    _proj(c, body.project)
+    s = _nf(feedback.add_scores, c, body.project, [body.model_dump(exclude={"project", "by"})], "human", body.by)[0]
+    return {"ok": True, **s}
+
+
+class ReviewIn(BaseModel):
+    project: str
+    trace_ids: list = Field(default_factory=list)
+    reason: str = ""
+    by: str
+
+
+@app.get("/api/review")
+def review_list(project: str, status: str = "pending", limit: int = 50, c=Depends(conn)):
+    return feedback.queue_list(c, project, status, limit)
+
+
+@app.post("/api/review")
+def review_add(body: ReviewIn, c=Depends(conn)):
+    _proj(c, body.project)
+    return _nf(feedback.queue_add, c, body.project, body.trace_ids, body.reason, body.by)
+
+
+class ReviewRemoveIn(BaseModel):
+    project: str
+    by: str = ""
+
+
+@app.post("/api/review/{tid}/remove")
+def review_remove(tid: str, body: ReviewRemoveIn, c=Depends(conn)):
+    return feedback.queue_remove(c, body.project, tid, body.by)
 
 
 class RuleIn(BaseModel):

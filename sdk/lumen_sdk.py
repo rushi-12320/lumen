@@ -2,7 +2,7 @@
 
 Two lines, and every OpenAI, Anthropic and Google Gemini call in your app is traced:
 
-    pip install https://<your-lumen>/sdk/lumen_sdk-0.2.0-py3-none-any.whl     (or copy this file)
+    pip install https://<your-lumen>/sdk/lumen_sdk-0.3.0-py3-none-any.whl     (or copy this file)
 
     import lumen_sdk
     lumen_sdk.init(api_key="lmn_...", host="https://<your-lumen>")   # or set LUMEN_API_KEY and LUMEN_HOST
@@ -22,6 +22,8 @@ One request = one trace (for a RAG answer: the retrieval and the LLM call):
     def support_answer(question): ...
 
     p = lumen_sdk.get_prompt("rag_answer")                     # the production prompt from the registry
+
+    lumen_sdk.score(t.id, "user_feedback", 1, comment="Thanks!")   # your users' thumbs (1 up, 0 down) or any score
 
 The client from version 0.1 still works:  lumen = Lumen(api_key=..., host=...); lumen.start_trace(...)
 
@@ -44,8 +46,8 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
-__version__ = "0.2.0"
-__all__ = ["init", "trace", "observe", "flush", "get_prompt", "instrument", "Lumen", "Trace", "Span"]
+__version__ = "0.3.0"
+__all__ = ["init", "trace", "observe", "flush", "get_prompt", "score", "instrument", "Lumen", "Trace", "Span"]
 
 log = logging.getLogger("lumen_sdk")
 MAX_TEXT = 100_000                   # characters sent per text field
@@ -123,6 +125,10 @@ class Trace:
 
     def span(self, type_, **kw):
         return Span(self, type_, **kw)
+
+    def score(self, name, value, comment=None):
+        """A score for this trace, e.g. t.score("user_feedback", 1). Sent after the trace."""
+        self.client.score(self.id, name, value, comment)
 
     def _add(self, span, t0, user_text):
         """A span recorded by the automatic instrumentation while this trace is open."""
@@ -208,6 +214,19 @@ class Lumen:
         self._prompts[k] = (time.time(), p)
         return p
 
+    # ---- scores
+    def score(self, trace_id, name, value, comment=None):
+        """Attach a score to a trace: lumen.score(trace_id, "user_feedback", 0, comment="wrong answer").
+        Numbers only (thumbs: 1 up, 0 down). Queued and sent in the background, after traces queued before it."""
+        try:
+            s = {"trace_id": str(trace_id), "name": str(name), "value": float(value)}
+        except (TypeError, ValueError):
+            log.warning("lumen_sdk: score value must be a number; score dropped")
+            return
+        if comment:
+            s["comment"] = str(comment)[:2000]
+        self._enqueue({"__score__": s})
+
     # ---- transport
     def _enqueue(self, t):
         if not self.enabled:
@@ -234,8 +253,16 @@ class Lumen:
             log.warning(msg)
 
     def _send(self, batch):
-        body = json.dumps({"traces": batch}, default=str).encode()
-        req = urllib.request.Request(f"{self.host}/v1/traces", data=body, method="POST",
+        traces = [x for x in batch if "__score__" not in x]
+        scores = [x["__score__"] for x in batch if "__score__" in x]
+        if traces:
+            self._post("/v1/traces", {"traces": traces}, len(traces))
+        if scores:
+            self._post("/v1/scores", {"scores": scores}, len(scores))
+
+    def _post(self, path, payload, n):
+        body = json.dumps(payload, default=str).encode()
+        req = urllib.request.Request(f"{self.host}{path}", data=body, method="POST",
                                      headers={"Content-Type": "application/json", "X-Lumen-Key": self.api_key,
                                               "User-Agent": f"lumen-sdk-python/{__version__}"})
         for attempt in range(3):
@@ -244,12 +271,13 @@ class Lumen:
                     return json.loads(r.read().decode())
             except urllib.error.HTTPError as e:
                 if e.code < 500 and e.code != 408:        # wrong key, limit reached, bad request: retrying will not help
-                    self._warn(e.code, f"lumen_sdk: {self.host} refused traces with HTTP {e.code}: {e.read()[:300].decode(errors='replace')}")
+                    self._warn((path, e.code), f"lumen_sdk: {self.host}{path} refused data with HTTP {e.code}: "
+                                               f"{e.read()[:300].decode(errors='replace')}")
                     break
             except Exception:
                 pass
             time.sleep(0.5 * (attempt + 1))
-        self.dropped += len(batch)
+        self.dropped += n
 
     def _drain(self):
         batch = []
@@ -350,6 +378,11 @@ def flush():
 
 def get_prompt(name, label="production", ttl=60):
     return _client().get_prompt(name, label, ttl)
+
+
+def score(trace_id, name, value, comment=None):
+    """lumen_sdk.score(trace_id, "user_feedback", 1): your users' feedback, or any number you measure."""
+    _client().score(trace_id, name, value, comment)
 
 
 # ====================================================================== automatic instrumentation

@@ -70,6 +70,13 @@ CREATE TABLE IF NOT EXISTS ledger(seq INTEGER PRIMARY KEY, ts TEXT, event_type T
 CREATE TABLE IF NOT EXISTS guard_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, project_id TEXT, actor TEXT, action TEXT,
   target TEXT, decision TEXT, reasons TEXT, run_id TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS scores(id TEXT PRIMARY KEY, project_id TEXT, trace_id TEXT, name TEXT, value REAL, comment TEXT,
+  source TEXT, created_at TEXT, created_by TEXT);
+CREATE INDEX IF NOT EXISTS ix_scores_trace ON scores(project_id, trace_id);
+CREATE TABLE IF NOT EXISTS review_queue(project_id TEXT, trace_id TEXT, reason TEXT, added_at TEXT, added_by TEXT, status TEXT,
+  done_by TEXT, done_at TEXT, PRIMARY KEY(project_id, trace_id));
+CREATE INDEX IF NOT EXISTS ix_traces_session ON traces(project_id, session_id);
+CREATE INDEX IF NOT EXISTS ix_traces_user ON traces(project_id, user_id);
 """
 
 

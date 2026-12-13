@@ -62,7 +62,7 @@ Open `https://lumen.yourdomain.com`, log in, and type your name in **Signed in a
 1. In Lumen, create a project and a key (Settings & Keys). Copy the `lmn_...` key once; only its hash is stored.
 2. In your app (two lines; OpenAI, Anthropic and Gemini calls are then traced by themselves):
    ```
-   pip install https://lumen.yourdomain.com/sdk/lumen_llm_sdk-0.2.0-py3-none-any.whl
+   pip install https://lumen.yourdomain.com/sdk/lumen_llm_sdk-0.3.0-py3-none-any.whl
    ```
    ```python
    import lumen_sdk

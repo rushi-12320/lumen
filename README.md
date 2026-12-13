@@ -21,7 +21,7 @@ secrets, and keep the endpoint private or protect it with HTTPS and a server-sid
 - **Python, two lines.** Every OpenAI, Anthropic and Google Gemini call (normal, async, streaming) is traced and checked;
   providers used through the `openai` package (Azure OpenAI, Groq, Together, DeepSeek, vLLM, Ollama) too:
   ```
-  pip install http://127.0.0.1:8100/sdk/lumen_llm_sdk-0.2.0-py3-none-any.whl      # served by your Lumen
+  pip install http://127.0.0.1:8100/sdk/lumen_llm_sdk-0.3.0-py3-none-any.whl      # served by your Lumen
   ```
   ```python
   import lumen_sdk
@@ -77,6 +77,10 @@ Your app picks up the change because it reads `lumen.get_prompt("rag_answer")`.
 | Try it | `lumen/playground.py`: a sample bot by default, optionally backed by an operator-configured Ollama endpoint; answers go through normal ingestion and checks |
 | Data protection | Email / phone / card (Luhn) / API key / IP redaction **before storage**; prompt-injection detection on inputs |
 | Online evaluators | not_empty, json_valid, pii_leak, prompt_injection, refusal, toxicity, groundedness (RAG), latency_slo |
+| Tracing explorer | Search language (`latency:>2 model:x failed:groundedness feedback:down scores.name:<0.5 -name:chat`), filter panel with counts, time histogram, preset and saved views, bulk send to review (`lumen/explore.py`). Trace view: nested step tree, Preview / Checks / Scores / JSON, J/K to move between traces |
+| Sessions & users | Conversations read as a chat; per-user usage, cost, problems and feedback (`lumen/feedback.py`) |
+| Topics | What users ask about, grouped without an LLM, ranked by failure rate (`lumen/topics.py`) |
+| Scores & human review | People rate answers in a review queue; apps send feedback with `lumen_sdk.score(trace_id, "user_feedback", 1)` or `POST /v1/scores` |
 | Monitoring | Dashboards by route / model / prompt version / segment, alert rules, incidents with root-cause tables |
 | Evaluation | Datasets (JSONL/CSV or from traces), experiments (upload outputs, or generate with the local LLM after approval), A/B compare with bootstrap CI and sign test, LLM judge (local, approval-gated) |
 | Release gate | Pass rate, no evaluator regression vs the production baseline, no PII, cost increase limit. `tools/lumen_gate.py` exits 1 in CI when it fails |

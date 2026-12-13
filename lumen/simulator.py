@@ -111,7 +111,13 @@ def make_trace(rng, ts, versions, latency_spike=False):
            "latency_ms": round(lat, 1), "start_ms": spans[0]["latency_ms"] if spans else 0,
            "status": "error" if err else "ok", "error": "upstream timeout (504)" if err else None}
     spans.append(llm)
-    return {"id": uuid.UUID(int=rng.getrandbits(128)).hex, "name": route, "ts": ts, "user_id": user, "session_id": f"sess-{rng.randint(1, 900)}",
+    tid = uuid.UUID(int=rng.getrandbits(128)).hex
+    rng.randint(1, 900)                    # kept (in its old place) so the seeded demo data stays exactly the same
+    # conversations: three run side by side, each lasts 10 minutes (3-4 messages) and belongs to one user
+    minute = int(datetime.fromisoformat(ts).timestamp() // 60)
+    conv = (minute // 10) * 3 + minute % 3
+    session, user = f"sess-{conv % 100000:05d}", f"user-{conv * 7919 % 240 + 1:03d}"
+    return {"id": tid, "name": route, "ts": ts, "user_id": user, "session_id": session,
             "tags": [seg], "metadata": md, "prompt_name": route, "prompt_version": version, "input": inp,
             "output": None if err else out, "spans": spans, "status": "error" if err else "ok"}
 
@@ -190,4 +196,32 @@ def seed_demo(conn):
     prompts.promote(conn, pid, "rag_answer", 3, "seed-admin", "friendlier tone")
     evals.gate(conn, exp_ids[4], baseline_id=exp_ids[3], actor="seed")
     generate(conn, pid, 1440, seed=42, history=True)
+    _seed_feedback(conn, pid)
     return pid
+
+
+POSITIVE = ["Thanks, that worked.", "Quick and clear.", "Exactly what I needed."]
+NEGATIVE = ["This is not what your help page says.", "Too slow, I gave up.", "It made up a feature that doesn't exist.",
+            "Didn't answer my question.", "Wrong steps, the menu is not there."]
+
+
+def _seed_feedback(conn, pid):
+    """Thumbs from end users (as an app would send them with lumen_sdk.score) and a review queue for people."""
+    rng = random.Random(7)
+    ts = rows(conn, "SELECT id, ts, status, eval_passed, latency_ms FROM traces WHERE project_id=? AND name IN ('rag_answer','chat') "
+                    "ORDER BY ts, id", (pid,))
+    with tx(conn):
+        for t in ts:
+            if rng.random() >= 0.09:
+                continue
+            bad = t["status"] == "error" or not t["eval_passed"] or (t["latency_ms"] or 0) > 6000
+            up = not (bad and rng.random() < 0.75 or not bad and rng.random() < 0.06)
+            comment = (rng.choice(POSITIVE) if up and rng.random() < 0.25 else rng.choice(NEGATIVE) if not up and rng.random() < 0.6 else None)
+            conn.execute("INSERT INTO scores VALUES(?,?,?,?,?,?,?,?,?)", (f"SCR-S{t['id'][:12].upper()}", pid, t["id"],
+                         "user_feedback", 1.0 if up else 0.0, comment, "api", t["ts"], "support-app"))
+        failing = rows(conn, "SELECT id FROM traces WHERE project_id=? AND name='rag_answer' AND status='ok' AND eval_passed=0 "
+                             "ORDER BY ts DESC LIMIT 8", (pid,))
+        for t in failing:
+            conn.execute("INSERT INTO review_queue VALUES(?,?,?,?,?, 'pending', NULL, NULL)",
+                         (pid, t["id"], "Failed automatic checks", now_iso(), "Lumen"))
+        ledger.append(conn, "REVIEW_QUEUED", "system", pid, {"count": len(failing), "reason": "Failed automatic checks"})

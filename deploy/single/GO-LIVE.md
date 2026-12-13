@@ -113,7 +113,7 @@ Then it:
 3. **Sign up** with the admin email and confirm it. `https://<domain>/admin` now opens.
 4. In **Get started**, create a key. On your laptop:
    ```
-   pip install https://<domain>/sdk/lumen_llm_sdk-0.2.0-py3-none-any.whl
+   pip install https://<domain>/sdk/lumen_llm_sdk-0.3.0-py3-none-any.whl
    ```
    Then add the two lines to any Python app that calls OpenAI, Anthropic or Gemini:
    ```python

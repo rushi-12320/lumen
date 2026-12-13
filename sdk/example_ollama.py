@@ -1,7 +1,7 @@
 """Two-line setup with a real model and no cloud API key: Ollama's OpenAI-compatible endpoint on your machine.
 
     ollama pull llama3.1
-    pip install openai  https://<your-lumen>/sdk/lumen_llm_sdk-0.2.0-py3-none-any.whl
+    pip install openai  https://<your-lumen>/sdk/lumen_llm_sdk-0.3.0-py3-none-any.whl
     python example_ollama.py --key lmn_... --host https://<your-lumen>
 
 Each question becomes one trace in Lumen: a retrieval span (the help-center article) and the LLM call, recorded by

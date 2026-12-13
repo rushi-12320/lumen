@@ -60,16 +60,19 @@ let META = null, OV = null, DEMO = null;
 /* ------------------------------------------------------------------ nav + status */
 const NAV = [
   ["Start", [["welcome", "Welcome & tour", "★", "", "demo"], ["playground", "Try it", "✦"]]],
-  ["Observe", [["", "Overview", "◎"], ["traces", "Traces", "≡"], ["monitors", "Monitors & Incidents", "⚑", "inc"]]],
-  ["Improve", [["evals", "Evaluations", "⊿"], ["prompts", "Prompt Registry", "❏"]]],
+  ["Observe", [["", "Home", "◎"], ["traces", "Tracing", "≡"], ["sessions", "Sessions", "☰"], ["users", "Users", "☺"], ["topics", "Topics", "◇"],
+    ["monitors", "Alerts & Incidents", "⚑", "inc"]]],
+  ["Evaluate", [["review", "Human review", "✎", "rev"], ["scores", "Scores", "◆"], ["evals", "Datasets & Experiments", "⊿"], ["prompts", "Prompts", "❏"]]],
   ["Agents", [["agents", "Ops Agent", "⟳"], ["approvals", "Approvals", "✓", "appr"]]],
   ["Govern", [["guardrails", "Guardrails", "⛨"], ["ledger", "Audit Ledger", "⛓"], ["settings", "Settings & Keys", "⚙"]]],
 ];
 function renderNav() {
   const route = location.hash.replace(/^#\/?/, "").split("?")[0];
-  const cnt = OV ? { inc: OV.open_incidents, appr: OV.pending_proposals + OV.pending_llm } : {};
-  $("#nav").innerHTML = NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.filter(x => x[4] !== "demo" || (DEMO && DEMO.demo)).map(([r, l, i, k]) =>
-    `<a href="#/${r}" class="${route === r ? "on" : ""}"><span class="ico">${i}</span>${l}${k && cnt[k] ? `<span class="badge ${k === "inc" ? "b-bad" : "b-warn"}">${cnt[k]}</span>` : ""}</a>`).join("")).join("");
+  const cnt = OV ? { inc: OV.open_incidents, appr: OV.pending_proposals + OV.pending_llm, rev: OV.pending_reviews } : {};
+  $("#nav").innerHTML = `<button type="button" class="goto" id="goto">⌕ Go to… <kbd>Ctrl K</kbd></button>` +
+    NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.filter(x => x[4] !== "demo" || (DEMO && DEMO.demo)).map(([r, l, i, k]) =>
+    `<a href="#/${r}" class="${route === r ? "on" : ""}"><span class="ico">${i}</span>${l}${k && cnt[k] ? `<span class="badge ${k === "inc" ? "b-bad" : k === "rev" ? "b-info" : "b-warn"}">${cnt[k]}</span>` : ""}</a>`).join("")).join("");
+  $("#goto").onclick = openPalette;
 }
 /* Who made it, and what happens to what visitors type. Set LINKEDIN and EMAIL to show those links. */
 const CREDIT = { name: "Rushi", github: "https://github.com/rushi-12320/lumen", linkedin: "", email: "" };
@@ -115,8 +118,9 @@ function startEvents() {
 }
 
 /* ------------------------------------------------------------------ drawer & charts */
-function openDrawer(html) {
+function openDrawer(html, wide = false) {
   $("#drawer").innerHTML = `<div class="row" style="justify-content:flex-end"><button class="icon-btn" id="dclose" aria-label="Close">✕</button></div>${html}`;
+  $("#drawer").classList.toggle("wide", wide);
   $("#drawer").classList.add("on"); $("#drawer-bg").classList.add("on"); $("#dclose").onclick = closeDrawer;
 }
 function closeDrawer() { $("#drawer").classList.remove("on"); $("#drawer-bg").classList.remove("on"); }
@@ -261,62 +265,317 @@ V[""] = async () => {
     <div class="card"><h2>Online evaluators</h2><table><tbody>${Object.entries(o.evals).map(([k, v]) => `<tr><td>${esc(k)}<div class="small muted">${esc(META.evaluators[k] || "")}</div></td><td class="num">${v.n}</td><td class="num ${v.pass_rate < 90 ? "warn-t" : "ok-t"}">${pct(v.pass_rate)}</td></tr>`).join("")}</tbody></table></div></div>`;
 };
 
-/* ------------------------------------------------------------------ Traces */
+/* ------------------------------------------------------------------ Tracing explorer */
+const XS = { query: "", hours: 24, sel: {}, sort: "time", list: [], picked: new Set() };
+const FACET_LABEL = { name: "Name", model: "Model", status: "Status", version: "Prompt version" };
+const FACET_PARAM = { name: "names", model: "models", status: "statuses", version: "versions" };
+const QUERY_HELP = "Filters: latency:>2 (seconds) · model:smart-model · name:rag_answer · status:error · version:3 · user:… · session:… · " +
+  "failed:groundedness (or failed:any) · feedback:down · scores.user_feedback:<0.5 · cost:>0.01 · tokens:>2000 · pii:true · injection:true · " +
+  "reviewed:false · \"words in the question or answer\". Put - in front to exclude, e.g. -name:chat.";
+const PRESETS = [["Quality", "failed:any", "Answers that failed an automatic check"], ["Slow", "latency:>6", "Slower than 6 seconds"],
+  ["Cost", "cost:>0.004", "The most expensive requests", "cost"], ["Bad feedback", "feedback:down", "Users gave a thumbs down"]];
+const myViews = () => { try { return JSON.parse(store.get("lumenViews", "[]")); } catch { return []; } };
+function xParams(extra = {}) {
+  const p = new URLSearchParams({ project: P(), ...extra });
+  if (XS.query.trim()) p.set("query", XS.query.trim());
+  if (XS.hours) p.set("hours", XS.hours);
+  Object.entries(XS.sel).forEach(([k, v]) => v.length && p.set(FACET_PARAM[k], v.join(",")));
+  return p;
+}
+function histogramSvg(h) {
+  const b = h.buckets; if (!b.length) return `<div class="empty small">No traces in this range</div>`;
+  const W = 900, H = 110, L = 34, B = 18, max = Math.max(1, ...b.map(x => x.n)), bw = (W - L) / b.length;
+  let s = `<svg class="chart hist" viewBox="0 0 ${W} ${H}" role="img" aria-label="Traces over time">`;
+  [0, max].forEach(v => { const y = 6 + (H - B - 6) * (1 - v / max); s += `<text x="${L - 6}" y="${y + 3}" text-anchor="end">${v}</text>`; });
+  b.forEach((x, i) => {
+    const hN = (H - B - 6) * x.n / max, hF = (H - B - 6) * (x.failed + x.errors) / max, X = L + i * bw;
+    s += `<rect x="${X + 1}" y="${H - B - hN}" width="${Math.max(1, bw - 2)}" height="${hN}" fill="#8b9dff" opacity=".75"><title>${when(x.ts)}: ${x.n} traces, ${x.failed + x.errors} with problems</title></rect>`;
+    if (hF) s += `<rect x="${X + 1}" y="${H - B - hF}" width="${Math.max(1, bw - 2)}" height="${hF}" fill="#ef5b5b" opacity=".85" pointer-events="none"/>`;
+  });
+  [[0, "start"], [Math.floor(b.length / 2), "middle"], [b.length - 1, "end"]].forEach(([i, a]) => s += `<text x="${a === "start" ? L : a === "end" ? W - 2 : L + i * bw + bw / 2}" y="${H - 4}" text-anchor="${a}">${esc(clock(b[i].ts))}</text>`);
+  return s + `</svg><div class="legend"><span><i style="background:#8b9dff"></i>traces</span><span><i style="background:#ef5b5b"></i>with problems</span><span>${h.bucket_min >= 60 ? span(h.bucket_min) : `${h.bucket_min} min`} per bar</span></div>`;
+}
+const scoreChips = ss => (ss || []).map(s => badge(`${s.name === "user_feedback" ? (s.value >= 0.5 ? "👍" : "👎") : s.name} ${s.name === "user_feedback" ? "" : fmt(s.value, 2)}`.trim(), s.value >= 0.5 ? "b-ok" : "b-bad")).join(" ");
+
 V.traces = async (q) => {
+  if (q.get("query") !== null) { XS.query = q.get("query"); XS.sel = {}; }
+  if (q.get("failed")) XS.query = "failed:any";
+  if (q.get("hours")) XS.hours = Number(q.get("hours")) || 0;
   let offset = 0;
-  view().innerHTML = `<h1>Traces</h1><p class="sub">Every request with spans, cost, latency and online evaluator results. PII is redacted before storage.</p>
-  <div class="card"><div class="row"><select id="fr"><option value="">all routes</option>${OV.by_route.map(r => `<option>${esc(r.value)}</option>`).join("")}</select>
-    <select id="fm"><option value="">all models</option>${OV.by_model.map(r => `<option>${esc(r.value)}</option>`).join("")}</select>
-    <select id="fs"><option value="">any status</option><option>ok</option><option>error</option></select>
-    <label class="small"><input type="checkbox" id="ff" ${q.get("failed") ? "checked" : ""}> failed evals</label><label class="small"><input type="checkbox" id="fi"> injection</label><label class="small"><input type="checkbox" id="fp"> PII leak</label>
-    <input id="fq" placeholder="search text / id / user" style="flex:1;min-width:160px"><button class="btn" id="tick">+20 live traces</button></div>
-    <div class="tbl-wrap mt"><table><thead><tr><th>Trace</th><th>Time</th><th>Route</th><th>Model</th><th>Prompt</th><th class="num">Latency</th><th class="num">Tokens</th><th class="num">Cost</th><th>Status</th><th>Failed evals</th><th>Input</th></tr></thead><tbody id="rows"></tbody></table></div>
-    <div class="row mt"><span class="small muted" id="cnt"></span><span style="flex:1"></span><button class="btn sm" id="more">Load more</button></div></div>`;
-  const load = async (append) => {
-    const p = new URLSearchParams({ project: P(), limit: 50, offset });
-    [["name", "#fr"], ["model", "#fm"], ["status", "#fs"]].forEach(([k, s]) => $(s).value && p.set(k, $(s).value));
-    if ($("#ff").checked) p.set("failed", "true"); if ($("#fi").checked) p.set("injection", "true"); if ($("#fp").checked) p.set("pii", "true");
-    if ($("#fq").value.trim()) p.set("q", $("#fq").value.trim());
-    const d = await api(`/api/traces?${p}`);
-    const h = d.items.map(t => `<tr class="click" data-trace="${esc(t.id)}"><td class="mono">${esc(t.id.slice(0, 10))}</td><td class="small">${esc(when(t.ts))}</td><td>${esc(t.name)}</td><td class="small">${mdl(t.model)}</td>
-      <td class="small">${t.prompt_version ? `v${esc(t.prompt_version)}` : "–"}</td><td class="num">${ms(t.latency_ms)}</td><td class="num">${t.tokens_in}/${t.tokens_out}</td><td class="num">${usd(t.cost)}</td><td>${st(t.status)}</td>
-      <td class="small">${t.eval_failed.map(e => badge(e, "b-bad")).join(" ")}${t.injection ? badge("injection", "b-vio") : ""}${t.redactions ? badge(`${t.redactions} PII redacted`, "b-info") : ""}</td><td class="small muted" style="max-width:260px">${esc(t.input)}</td></tr>`).join("");
-    $("#rows").innerHTML = append ? $("#rows").innerHTML + h : (h || `<tr><td colspan="11" class="empty">No traces</td></tr>`);
-    $("#cnt").textContent = `${Math.min(offset + d.items.length, d.total)} of ${d.total}`; $("#more").disabled = offset + d.items.length >= d.total;
+  view().innerHTML = `<h1>Tracing</h1><p class="sub">Every request your app made, with its steps, timing, cost, checks and scores. Personal data is masked before storage.</p>
+  <div class="xq"><input id="xq" value="${esc(XS.query)}" placeholder="Search, e.g. latency:>2  model:smart-model  failed:groundedness  -name:chat  feedback:down" aria-label="Search traces">
+    ${tip("?", QUERY_HELP)}
+    <select id="xh" aria-label="Time range">${[[1, "Last hour"], [6, "Last 6 h"], [24, "Last 24 h"], [168, "Last 7 days"], [0, "All time"]].map(([v, l]) => `<option value="${v}" ${Number(XS.hours) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+  <div class="row xviews">${PRESETS.map(([l, qq, why, sort], i) => `<button type="button" class="btn sm ${XS.query === qq ? "on" : ""}" data-preset="${i}" title="${esc(why)}">${l}</button>`).join("")}
+    <select id="xmine" aria-label="My views"><option value="">My views (${myViews().length})</option>${myViews().map((v, i) => `<option value="${i}">${esc(v.name)}</option>`).join("")}</select>
+    <button type="button" class="btn sm" id="xsave">Save view</button><button type="button" class="linkbtn" id="xclear">Clear filters</button>
+    <span class="flex1"></span><label class="small muted">Sort <select id="xsort"><option value="time">newest</option><option value="latency">slowest</option><option value="cost">most expensive</option><option value="tokens">most tokens</option></select></label></div>
+  <div class="xlay"><aside class="card facets" id="facets" aria-label="Filters"><div class="muted small">Loading filters…</div></aside>
+    <div class="xmain"><div class="card" id="hist"></div>
+      <div class="card mt"><div class="row xbulk"><span class="small muted" id="cnt"></span><span class="flex1"></span><span class="small muted" id="npick"></span>
+        <button type="button" class="btn sm" id="xreview" disabled>Send to review</button><button type="button" class="btn sm" id="tick">+20 live traces</button></div>
+      <div class="tbl-wrap"><table class="xt"><thead><tr><th><input type="checkbox" id="xall" aria-label="Select all"></th><th>Time</th><th>Name</th><th>Model</th><th class="num">Latency</th><th class="num">Tokens</th><th class="num">Cost</th><th>Checks</th><th>Scores</th><th>Input</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div class="row mt"><span class="flex1"></span><button class="btn sm" id="more">Load more</button></div></div></div></div>`;
+  $("#xsort").value = XS.sort;
+  const facetsLoad = async () => {
+    const f = await api(`/api/traces/facets?${xParams()}`);
+    $("#facets").innerHTML = `<div class="row" style="justify-content:space-between"><b>Filters</b><span class="small muted">none ticked = all</span></div>` +
+      Object.keys(FACET_LABEL).map(k => `<details class="fg" open><summary>${FACET_LABEL[k]}</summary>${(f[k] || []).map(x => `<label class="fv"><input type="checkbox" data-fk="${k}" value="${esc(x.value)}" ${(XS.sel[k] || []).includes(String(x.value)) ? "checked" : ""}><span>${k === "model" ? mdl(x.value) : k === "version" ? `v${esc(x.value)}` : esc(x.value)}</span><span class="fn">${Number(x.n).toLocaleString()}</span></label>`).join("") || '<div class="small muted">–</div>'}</details>`).join("") +
+      `<details class="fg" open><summary>${tip("Failing check", "Click one to show only traces that failed it.")}</summary>${(f.failed || []).map(x => `<button type="button" class="fv fbtn" data-fail="${esc(x.value)}"><span>${esc(x.value)}</span><span class="fn">${x.n}</span></button>`).join("") || '<div class="small muted">none</div>'}</details>`;
+    $$("[data-fk]").forEach(c => c.onchange = () => { XS.sel[c.dataset.fk] = $$(`[data-fk="${c.dataset.fk}"]`).filter(x => x.checked).map(x => x.value); reload(); });
+    $$("[data-fail]").forEach(b => b.onclick = () => { XS.query = `${XS.query.replace(/(^|\s)failed:\S+/g, "").trim()} failed:${b.dataset.fail}`.trim(); $("#xq").value = XS.query; reload(); });
   };
-  const reset = () => { offset = 0; load(); };
-  $$("#fr,#fm,#fs,#ff,#fi,#fp").forEach(e => e.onchange = reset);
-  $("#fq").oninput = () => { clearTimeout(V._q); V._q = setTimeout(reset, 300); };
+  const load = async (append) => {
+    const d = await api(`/api/traces?${xParams({ limit: 50, offset, sort: XS.sort })}`);
+    XS.list = append ? XS.list.concat(d.items.map(t => t.id)) : d.items.map(t => t.id);
+    const h = d.items.map(t => `<tr class="click" data-trace="${esc(t.id)}"><td data-nostop><input type="checkbox" data-pick="${esc(t.id)}" ${XS.picked.has(t.id) ? "checked" : ""} aria-label="Select trace"></td><td class="small nowrap">${esc(when(t.ts))}</td><td>${esc(t.name)}</td><td class="small nowrap">${mdl(t.model)}</td>
+      <td class="num ${t.latency_ms > 6000 ? "bad-t" : t.latency_ms > 2000 ? "warn-t" : ""}">${ms(t.latency_ms)}</td><td class="num">${(t.tokens_in || 0) + (t.tokens_out || 0)}</td><td class="num">${usd(t.cost)}</td>
+      <td class="small">${t.status === "error" ? badge("error", "b-bad") : ""}${t.eval_failed.map(e => badge(e, "b-bad")).join(" ")}${t.injection ? badge("injection", "b-vio") : ""}${t.redactions ? badge(`${t.redactions} masked`, "b-info") : ""}</td>
+      <td class="small">${scoreChips(t.scores)}</td><td class="small muted clip">${esc(t.input)}</td></tr>`).join("");
+    $("#rows").innerHTML = append ? $("#rows").innerHTML + h : (h || `<tr><td colspan="10" class="empty">No traces match. Try a wider time range or clear the filters.</td></tr>`);
+    $("#cnt").textContent = `${Math.min(offset + d.items.length, d.total).toLocaleString()} of ${d.total.toLocaleString()} traces`; $("#more").disabled = offset + d.items.length >= d.total;
+    $$("[data-pick]").forEach(c => { c.onclick = e => e.stopPropagation(); c.onchange = () => { c.checked ? XS.picked.add(c.dataset.pick) : XS.picked.delete(c.dataset.pick); picked(); }; });
+  };
+  const picked = () => { $("#npick").textContent = XS.picked.size ? `${XS.picked.size} selected` : ""; $("#xreview").disabled = !XS.picked.size; };
+  const reload = async () => {
+    offset = 0; XS.picked.clear(); picked(); $("#xall").checked = false;
+    $$("[data-preset]").forEach(b => b.classList.toggle("on", PRESETS[b.dataset.preset][1] === XS.query.trim()));
+    try { await Promise.all([load(), facetsLoad(), api(`/api/traces/histogram?${xParams()}`).then(h => $("#hist").innerHTML = histogramSvg(h))]); }
+    catch (e) { $("#rows").innerHTML = `<tr><td colspan="10" class="bad-t">${esc(e.message)}</td></tr>`; }
+  };
+  $("#xq").onkeydown = e => { if (e.key === "Enter") { XS.query = $("#xq").value; reload(); } };
+  $("#xq").oninput = () => { clearTimeout(V._q); V._q = setTimeout(() => { XS.query = $("#xq").value; reload(); }, 600); };
+  $("#xh").onchange = () => { XS.hours = Number($("#xh").value); reload(); };
+  $("#xsort").onchange = () => { XS.sort = $("#xsort").value; reload(); };
+  $$("[data-preset]").forEach(b => b.onclick = () => { const p = PRESETS[b.dataset.preset]; XS.query = XS.query.trim() === p[1] ? "" : p[1]; XS.sort = XS.query && p[3] ? p[3] : "time"; $("#xq").value = XS.query; $("#xsort").value = XS.sort; reload(); });
+  $("#xclear").onclick = () => { XS.query = ""; XS.sel = {}; XS.sort = "time"; $("#xq").value = ""; $("#xsort").value = "time"; reload(); };
+  $("#xsave").onclick = () => { const name = prompt("Name this view", XS.query || "My view"); if (!name) return; const v = myViews(); v.push({ name, query: XS.query, sel: XS.sel, hours: XS.hours, sort: XS.sort }); store.set("lumenViews", JSON.stringify(v.slice(-20))); toast("View saved in this browser", "ok"); V.traces(new URLSearchParams()); };
+  $("#xmine").onchange = () => { const v = myViews()[$("#xmine").value]; if (!v) return; Object.assign(XS, { query: v.query, sel: v.sel || {}, hours: v.hours, sort: v.sort || "time" }); V.traces(new URLSearchParams()); };
+  $("#xall").onchange = () => { $$("[data-pick]").forEach(c => { c.checked = $("#xall").checked; c.checked ? XS.picked.add(c.dataset.pick) : XS.picked.delete(c.dataset.pick); }); picked(); };
+  $("#xreview").onclick = async () => { const by = needName(); if (!by) return; try { const r = await api("/api/review", { body: { project: P(), trace_ids: [...XS.picked], reason: XS.query ? `Search: ${XS.query}` : "Picked on Tracing", by } }); toast(`${r.added} trace(s) added to the review queue`, "ok"); refreshStatus(); } catch (e) { toast(e.message, "bad"); } };
   $("#more").onclick = () => { offset += 50; load(true); };
-  $("#tick").onclick = async () => { const r = await api("/api/sim/tick", { body: { project: P(), n: 20 } }); toast(`+${r.added} traces (current production prompts)`, "ok"); reset(); refreshStatus(); };
-  await load();
+  $("#tick").onclick = async () => { const r = await api("/api/sim/tick", { body: { project: P(), n: 20 } }); toast(`+${r.added} traces (current production prompts)`, "ok"); reload(); refreshStatus(); };
+  await reload();
 };
 
+/* ------------------------------------------------------------------ Trace viewer: step tree + details */
+const TYPE_ICO = { llm: "✦", retrieval: "⌕", tool: "⚒", chain: "⛓", agent: "◈", embedding: "≋", guardrail: "⛨", span: "↔" };
+const TV = { d: null, node: "__trace", tab: "preview", fmt: "pretty", dss: null };
+const durCls = v => v > 6000 ? "bad-t" : v > 2000 ? "warn-t" : "muted";
+function jsonView(v, depth = 0) {
+  if (v === null) return '<span class="j-null">null</span>';
+  if (Array.isArray(v) || typeof v === "object") {
+    const keys = Array.isArray(v) ? v.map((_, i) => i) : Object.keys(v);
+    if (!keys.length) return Array.isArray(v) ? "[ ]" : "{ }";
+    const [o, c] = Array.isArray(v) ? ["[", "]"] : ["{", "}"];
+    return `<details class="j" ${depth < 3 ? "open" : ""}><summary>${o} <span class="muted small">${keys.length} item${keys.length > 1 ? "s" : ""}</span> ${c}</summary>${keys.map(k => `<div class="j-row"><span class="j-k">${esc(k)}:</span> ${jsonView(v[k], depth + 1)}</div>`).join("")}</details>`;
+  }
+  if (typeof v === "string") return `<span class="j-s">"${piiMark(v)}"</span>`;
+  return `<span class="j-n">${esc(String(v))}</span>`;
+}
+function textOrJson(t, mode) {
+  if (t === null || t === undefined || t === "") return '<div class="txt muted small">empty</div>';
+  let j = null;
+  if (typeof t !== "string") j = t; else if (/^\s*[[{]/.test(t)) { try { j = JSON.parse(t); } catch { /* plain text */ } }
+  if (mode === "json") return `<pre class="txt">${esc(j !== null ? JSON.stringify(j, null, 2) : JSON.stringify(t))}</pre>`;
+  return j !== null ? `<div class="txt jv">${jsonView(j)}</div>` : `<div class="txt">${piiMark(t)}</div>`;
+}
+function spanTree(t, spans) {
+  const ids = new Set(spans.map(s => s.id)), kids = {};
+  spans.forEach(s => { const k = s.parent_id && ids.has(s.parent_id) ? s.parent_id : "__root"; (kids[k] = kids[k] || []).push(s); });
+  const node = (s, depth) => `<button type="button" class="tn ${TV.node === s.id ? "on" : ""} ${s.status === "error" ? "err" : ""}" data-node="${esc(s.id)}" style="--d:${depth}">
+      <span class="tn-ico" title="${esc(s.type)}">${TYPE_ICO[s.type] || "↔"}</span><span class="tn-name">${esc(s.name)}</span><span class="tn-dur ${durCls(s.latency_ms)}">${ms(s.latency_ms)}</span></button>` +
+    (kids[s.id] || []).map(c => node(c, depth + 1)).join("");
+  return `<button type="button" class="tn ${TV.node === "__trace" ? "on" : ""} ${t.status === "error" ? "err" : ""}" data-node="__trace" style="--d:0"><span class="tn-ico">◉</span><span class="tn-name"><b>${esc(t.name)}</b></span><span class="tn-dur ${durCls(t.latency_ms)}">${ms(t.latency_ms)}</span></button>` +
+    (kids.__root || []).map(s => node(s, 1)).join("");
+}
 async function traceDrawer(id) {
   try {
-    const d = await api(`/api/traces/${encodeURIComponent(id)}`), t = d.trace;
-    const total = Math.max(t.latency_ms, ...d.spans.map(s => (s.start_ms || 0) + (s.latency_ms || 0)), 1);
-    const dss = await api(`/api/datasets?project=${P()}`);
-    openDrawer(`<h1 class="mono">${esc(t.name)} · ${esc(t.id.slice(0, 12))}</h1><p class="sub">${esc(when(t.ts))} · ${mdl(t.model)} · prompt ${esc(t.prompt_name || "–")} v${esc(t.prompt_version || "–")} · user ${esc(t.user_id || "–")} · ${st(t.status)}</p>
-      <div class="grid g4">${kpi("Latency", ms(t.latency_ms), "")}${kpi("Tokens", `${t.tokens_in}/${t.tokens_out}`, "in / out")}${kpi("Cost", usd(t.cost), "")}${kpi("PII redacted", t.redactions, t.injection ? "injection attempt!" : "")}</div>
-      ${d.causes.length ? `<h3 class="mt">Investigator: likely cause</h3>${d.causes.map(c => `<div class="find fail">
-        <b>${esc(c.cause.dimension)} = ${esc(c.cause.value)}</b>${c.cause.new_in_window ? ` ${badge("new in window", "b-vio")}` : ""}
-        <p class="small">${esc(META.metrics[c.metric] || c.metric)} was ${fmt(c.cause.window_value, 3)} for this group vs ${fmt(c.cause.others_value, 3)} for other values (${esc(c.cause.compared_with)}); this group is ${pct(c.cause.share * 100, 0)} of traffic.</p>
-        <p class="small muted">Confidence ${pct(c.cause.confidence * 100, 0)} · run ${esc(c.run_id)}${c.first_seen ? ` · first seen ${esc(when(c.first_seen))}` : ""}</p>
-        ${c.incident ? `<p class="small">Incident: ${esc(c.incident.title)} · ${st(c.incident.status)}</p>` : ""}
-        <div class="small">Cause evidence: ${c.cause.evidence.map(tl).join(", ")}</div>
-        <p class="small muted">This is the Investigator's most likely explanation, not proof. Proposed changes still require a named person's approval.</p>
-        <a class="small" href="#/approvals">Review proposals →</a>
-      </div>`).join("")}` : ""}
-      <h3 class="mt">Spans</h3>${d.spans.map(s => `<div class="small"><b>${esc(s.type)}</b> ${esc(s.name)} ${s.model ? `· ${esc(s.model)}` : ""} · ${ms(s.latency_ms)} ${s.error ? `<span class="bad-t">${esc(s.error)}</span>` : ""}</div>
-        <div class="wf"><span class="wf-${esc(s.type)} ${s.status === "error" ? "wf-error" : ""}" style="left:${(100 * (s.start_ms || 0)) / total}%;width:${Math.max(1, (100 * (s.latency_ms || 0)) / total)}%"></span></div>`).join("")}
-      <h3 class="mt">Evaluators</h3>${d.evals.map(e => `<div class="find ${e.passed ? "pass" : "fail"}">${badge(e.passed ? "pass" : "fail", e.passed ? "b-ok" : "b-bad")} <b>${esc(e.evaluator)}</b> ${fmt(e.score, 2)} <span class="small muted">${esc(e.detail)}</span></div>`).join("")}
-      <h3 class="mt">Input</h3><div class="txt">${esc(t.input)}</div><h3>Output</h3><div class="txt">${esc(t.output)}</div>
-      ${d.spans.filter(s => s.type === "retrieval").map(s => `<h3>Retrieved context</h3><div class="txt">${esc(s.output)}</div>`).join("")}
-      <div class="row mt"><select id="dsel">${dss.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button class="btn" id="todata">Add to dataset</button></div>`);
-    $("#todata").onclick = async () => { const by = needName(); if (!by) return; try { const r = await api(`/api/datasets/${$("#dsel").value}/items`, { body: { trace_ids: [t.id], by } }); toast(r.ok ? "Added to dataset (signed in ledger)" : r.reasons.join("; "), r.ok ? "ok" : "bad"); } catch (e) { toast(e.message, "bad"); } };
+    const [d, dss] = await Promise.all([api(`/api/traces/${encodeURIComponent(id)}`), TV.dss ? TV.dss : api(`/api/datasets?project=${P()}`).catch(() => [])]);
+    Object.assign(TV, { d, dss, node: TV.d && TV.d.trace.id === id ? TV.node : "__trace" });
+    if (!($("#drawer").classList.contains("on") && $("#tv"))) openDrawer('<div id="tv"></div>', true);
+    renderTV();
   } catch (e) { toast(e.message, "bad"); }
 }
+function renderTV() {
+  const d = TV.d, t = d.trace, idx = XS.list.indexOf(t.id), sp = TV.node === "__trace" ? null : d.spans.find(s => s.id === TV.node);
+  const failed = d.evals.filter(e => !e.passed).length, rev = d.review && d.review.status === "pending";
+  const chip = (l, v, attr = "") => v === null || v === undefined || v === "" ? "" : `<span class="kv" ${attr}>${l}: <b>${v}</b></span>`;
+  $("#tv").innerHTML = `<div class="tv-head"><span class="badge b-info">Trace</span><b class="mono">${esc(t.name)}</b><span class="hash clip">${esc(t.id)}</span><span class="flex1"></span>
+      <button type="button" class="icon-btn" id="tv-copy" title="Copy trace id">⧉</button>
+      <button type="button" class="icon-btn" id="tv-prev" ${idx > 0 ? "" : "disabled"} title="Previous trace (K)">↑ K</button><button type="button" class="icon-btn" id="tv-next" ${idx >= 0 && idx < XS.list.length - 1 ? "" : "disabled"} title="Next trace (J)">↓ J</button></div>
+    <div class="tv"><nav class="tv-tree" aria-label="Steps">${spanTree(t, d.spans)}</nav>
+    <section class="tv-detail"><h2>${sp ? `${esc(sp.name)} ${badge(sp.type, "b-mute")}` : esc(t.name)}</h2>
+      <div class="row tv-actions"><button type="button" class="btn sm" id="tv-annot">✎ Annotate</button><button type="button" class="btn sm" id="tv-review" ${rev ? "disabled" : ""}>${rev ? "In the review queue" : "Send to review"}</button>
+        <select id="dsel" aria-label="Dataset">${(TV.dss || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button type="button" class="btn sm" id="todata">Add to dataset</button></div>
+      <p class="small muted">${esc(when(t.ts))}${sp && sp.start_ms ? ` · starts at +${ms(sp.start_ms)}` : ""}</p>
+      <div class="kvs">${chip("Latency", ms(sp ? sp.latency_ms : t.latency_ms))}${chip("Status", st(sp ? sp.status : t.status))}${chip("Model", mdl(sp ? sp.model : t.model))}
+        ${!sp ? chip("Session", t.session_id ? `<a href="#" data-session="${esc(t.session_id)}">${esc(t.session_id)}</a>` : "") + chip("User", t.user_id ? `<a href="#" data-user="${esc(t.user_id)}">${esc(t.user_id)}</a>` : "") : ""}
+        ${chip("Prompt", t.prompt_name ? `${esc(t.prompt_name)} v${esc(t.prompt_version || "–")}` : "")}${chip("Tokens", sp ? `${sp.tokens_in || 0}/${sp.tokens_out || 0}` : `${t.tokens_in}/${t.tokens_out}`)}${chip("Cost", usd(sp ? sp.cost : t.cost))}${!sp && t.redactions ? chip("Masked", t.redactions) : ""}</div>
+      <div class="row tabs2" role="tablist">${[["preview", "Preview"], ["checks", `Checks${failed ? ` (${failed} failed)` : ""}`], ["scores", `Scores (${d.scores.length})`], ["json", "JSON"]].map(([k, l]) => `<button type="button" role="tab" class="tab ${TV.tab === k ? "on" : ""}" data-tab="${k}" aria-selected="${TV.tab === k}">${l}</button>`).join("")}
+        <span class="flex1"></span>${TV.tab === "preview" ? `<span class="seg mini"><button type="button" class="${TV.fmt === "pretty" ? "on" : ""}" data-fmt="pretty">Formatted</button><button type="button" class="${TV.fmt === "json" ? "on" : ""}" data-fmt="json">JSON</button></span>` : ""}</div>
+      <div id="tv-body"></div></section></div>`;
+  renderTVBody(sp);
+  $$("[data-node]").forEach(b => b.onclick = () => { TV.node = b.dataset.node; renderTV(); });
+  $$("[data-tab]").forEach(b => b.onclick = () => { TV.tab = b.dataset.tab; renderTV(); });
+  $$("[data-fmt]").forEach(b => b.onclick = () => { TV.fmt = b.dataset.fmt; renderTV(); });
+  $("#tv-copy").onclick = () => copyText(t.id);
+  $("#tv-prev").onclick = () => tvStep(-1); $("#tv-next").onclick = () => tvStep(1);
+  $("#tv-annot").onclick = () => { TV.tab = "scores"; renderTV(); const c = $("#sc-comment"); if (c) c.focus(); };
+  $("#tv-review").onclick = async () => { const by = needName(); if (!by) return; try { await api("/api/review", { body: { project: P(), trace_ids: [t.id], reason: "Sent from the trace view", by } }); toast("Added to the review queue", "ok"); refreshStatus(); traceDrawer(t.id); } catch (e) { toast(e.message, "bad"); } };
+  $("#todata").onclick = async () => { const by = needName(); if (!by) return; try { const r = await api(`/api/datasets/${$("#dsel").value}/items`, { body: { trace_ids: [t.id], by } }); toast(r.ok ? "Added to dataset (signed in the audit log)" : r.reasons.join("; "), r.ok ? "ok" : "bad"); } catch (e) { toast(e.message, "bad"); } };
+}
+function renderTVBody(sp) {
+  const d = TV.d, t = d.trace, obj = sp || t, el = $("#tv-body");
+  if (TV.tab === "preview") {
+    el.innerHTML = `<h3 class="mt">Input</h3>${textOrJson(obj.input, TV.fmt)}<h3>Output</h3>${sp && sp.error ? `<div class="find fail">${esc(sp.error)}</div>` : ""}${textOrJson(obj.output, TV.fmt)}
+      ${!sp && t.metadata && Object.keys(t.metadata).length ? `<h3>Metadata</h3>${textOrJson(t.metadata, TV.fmt)}` : ""}${sp && sp.attrs && Object.keys(sp.attrs).length ? `<h3>Attributes</h3>${textOrJson(sp.attrs, TV.fmt)}` : ""}`;
+  } else if (TV.tab === "checks") {
+    el.innerHTML = `${sp ? '<p class="small muted">Checks run on the whole trace.</p>' : ""}${d.evals.map(e => `<div class="find ${e.passed ? "pass" : "fail"}">${badge(e.passed ? "pass" : "fail", e.passed ? "b-ok" : "b-bad")} <b>${esc(e.evaluator)}</b> ${fmt(e.score, 2)} <span class="small muted">${esc(e.detail)}</span></div>`).join("") || '<p class="muted small">No checks ran.</p>'}
+      ${d.causes.map(c => `<div class="find fail mt"><b>Likely cause: ${esc(DIM_LABEL[c.cause.dimension] || c.cause.dimension)} ${esc(c.cause.value)}</b>
+        <p class="small">${esc(META.metrics[c.metric] || c.metric)} was ${fmt(c.cause.window_value, 3)} for this group vs ${fmt(c.cause.others_value, 3)} for everything else; ${pct(c.cause.share * 100, 0)} of traffic. Confidence ${pct(c.cause.confidence * 100, 0)}.</p>
+        ${c.incident ? `<p class="small">Incident: ${esc(c.incident.title)} ${st(c.incident.status)} · <a href="#/approvals">review the proposed fix →</a></p>` : ""}</div>`).join("")}`;
+  } else if (TV.tab === "scores") {
+    el.innerHTML = `${d.scores.map(s => `<div class="find ${s.value >= 0.5 ? "pass" : "fail"}"><b>${esc(s.name)}</b> ${fmt(s.value, 2)} ${badge(s.source === "human" ? "person" : "your app", "b-mute")} <span class="small muted">${esc(s.created_by)} · ${esc(when(s.created_at))}</span>${s.comment ? `<div class="small">${esc(s.comment)}</div>` : ""}</div>`).join("") || '<p class="muted small">No scores yet.</p>'}
+      <div class="card tight mt"><h3>Annotate</h3><div class="row"><select id="sc-name" aria-label="Score name"><option>human_review</option><option>correctness</option><option>helpfulness</option><option>tone</option></select>
+        <button type="button" class="btn good" data-sv="1">👍 Good</button><button type="button" class="btn danger" data-sv="0">👎 Bad</button>
+        <input id="sc-val" type="number" step="any" min="0" max="1" placeholder="or 0–1" style="width:90px" aria-label="Score value"></div>
+        <textarea id="sc-comment" class="mt" placeholder="Comment (optional): what is wrong, what the answer should say…"></textarea>
+        <button type="button" class="btn primary mt" id="sc-save">Save score</button></div>`;
+    const save = async v => { const by = needName(); if (!by) return; if (v === "" || Number.isNaN(Number(v))) return toast("Pick Good or Bad, or type a number", "bad");
+      try { const r = await api("/api/scores", { body: { project: P(), trace_id: t.id, name: $("#sc-name").value, value: Number(v), comment: $("#sc-comment").value, by } });
+        toast(r.reviewed ? "Saved, and marked reviewed" : "Score saved", "ok"); refreshStatus(); traceDrawer(t.id); } catch (e) { toast(e.message, "bad"); } };
+    $$("[data-sv]").forEach(b => b.onclick = () => save(b.dataset.sv));
+    $("#sc-save").onclick = () => save($("#sc-val").value);
+  } else {
+    el.innerHTML = `<pre class="txt tall">${esc(JSON.stringify(sp || { ...t, spans: d.spans.length, scores: d.scores }, null, 2))}</pre>`;
+  }
+}
+function tvStep(dir) {
+  if (!TV.d) return;
+  const i = XS.list.indexOf(TV.d.trace.id) + dir;
+  if (i >= 0 && i < XS.list.length) { TV.node = "__trace"; traceDrawer(XS.list[i]); }
+}
+
+/* ------------------------------------------------------------------ Sessions */
+const dur = s => s === null || s === undefined ? "–" : s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+const fbText = f => f ? `${f.avg >= 0.5 ? "👍" : "👎"} ${pct(f.avg * 100, 0)} of ${f.n}` : '<span class="muted">–</span>';
+V.sessions = async (q) => {
+  let offset = 0, query = q.get("q") || "";
+  view().innerHTML = `<h1>Sessions</h1><p class="sub">One row per conversation: every message a user exchanged with your bot in one sitting. Open one to read it like a chat.</p>
+  <div class="card"><div class="row"><input id="sq" value="${esc(query)}" placeholder="Search session or user id" style="flex:1;min-width:200px" aria-label="Search sessions"></div>
+  <div class="tbl-wrap mt"><table><thead><tr><th>Session</th><th>User</th><th class="num">Messages</th><th>Last message</th><th class="num">Duration</th><th class="num">Cost</th><th class="num">Problems</th><th>User feedback</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="row mt"><span class="small muted" id="cnt"></span><span class="flex1"></span><button class="btn sm" id="more">Load more</button></div></div>`;
+  const load = async append => {
+    const d = await api(`/api/sessions?${new URLSearchParams({ project: P(), q: query, limit: 50, offset })}`);
+    const h = d.items.map(s => `<tr class="click" data-session="${esc(s.id)}"><td class="mono">${esc(s.id)}</td><td class="small">${esc(s.user_id || "–")}</td><td class="num">${s.traces}</td><td class="small">${esc(when(s.ended))}</td><td class="num">${dur(s.duration_s)}</td><td class="num">${usd(s.cost)}</td>
+      <td class="num ${s.failed + s.errors ? "bad-t" : ""}">${s.failed + s.errors || "–"}</td><td class="small">${fbText(s.feedback)}</td></tr>`).join("");
+    $("#rows").innerHTML = append ? $("#rows").innerHTML + h : h || '<tr><td colspan="8" class="empty">No sessions. Send session_id with your traces to group them.</td></tr>';
+    $("#cnt").textContent = `${Math.min(offset + d.items.length, d.total)} of ${d.total} sessions`; $("#more").disabled = offset + d.items.length >= d.total;
+  };
+  $("#sq").oninput = () => { clearTimeout(V._q); V._q = setTimeout(() => { query = $("#sq").value.trim(); offset = 0; load(); }, 300); };
+  $("#more").onclick = () => { offset += 50; load(true); };
+  await load();
+};
+async function sessionDrawer(id) {
+  try {
+    const s = await api(`/api/sessions/${encodeURIComponent(id)}?project=${P()}`);
+    XS.list = s.traces.map(t => t.id);
+    openDrawer(`<h1 class="mono">${esc(s.id)}</h1><p class="sub">${s.users.map(u => `<a href="#" data-user="${esc(u)}">${esc(u)}</a>`).join(", ") || "no user"} · ${esc(when(s.started))} · ${dur(s.duration_s)}</p>
+      <div class="grid g4">${kpi("Messages", s.traces.length, "")}${kpi("Problems", s.failed + s.errors, "failed checks or errors", s.failed + s.errors ? "bad-t" : "")}${kpi("Cost", usd(s.cost), `${s.tokens.toLocaleString()} tokens`)}${kpi("Feedback", s.traces.flatMap(t => t.scores).filter(x => x.name === "user_feedback").map(x => x.value >= 0.5 ? "👍" : "👎").join(" ") || "–", "from the user")}</div>
+      <div class="convo mt">${s.traces.map(t => `<div class="msg me">${piiMark(t.input || "")}</div>
+        <button type="button" class="msg bot ${t.status === "error" || t.eval_failed.length ? "flag" : ""}" data-trace="${esc(t.id)}"><span>${t.status === "error" ? '<span class="bad-t">No answer: the request failed.</span>' : piiMark(t.output || "")}</span>
+          <span class="msg-meta">${esc(clock(t.ts))} · ${esc(t.name)} · ${ms(t.latency_ms)} ${t.eval_failed.map(e => badge(e, "b-bad")).join(" ")} ${scoreChips(t.scores)}</span></button>`).join("")}</div>
+      <p class="small muted mt">Click an answer to open its trace.</p>`, true);
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+/* ------------------------------------------------------------------ Users */
+V.users = async (q) => {
+  let offset = 0, query = q.get("q") || "", sort = "last";
+  view().innerHTML = `<h1>Users</h1><p class="sub">Everyone who used your bot: how much they use it, what it costs, how often it failed them and what they said.</p>
+  <div class="card"><div class="row"><input id="uq" value="${esc(query)}" placeholder="Search user id" style="flex:1;min-width:200px" aria-label="Search users">
+    <label class="small muted">Sort <select id="us"><option value="last">recently active</option><option value="failed">most problems</option><option value="cost">highest cost</option><option value="traces">most requests</option></select></label></div>
+  <div class="tbl-wrap mt"><table><thead><tr><th>User</th><th>Last seen</th><th class="num">Sessions</th><th class="num">Requests</th><th class="num">Tokens</th><th class="num">Cost</th><th class="num">Problems</th><th>Feedback</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="row mt"><span class="small muted" id="cnt"></span><span class="flex1"></span><button class="btn sm" id="more">Load more</button></div></div>`;
+  const load = async append => {
+    const d = await api(`/api/users?${new URLSearchParams({ project: P(), q: query, sort, limit: 50, offset })}`);
+    const h = d.items.map(u => `<tr class="click" data-user="${esc(u.id)}"><td class="mono">${esc(u.id)}</td><td class="small">${esc(when(u.ended))}</td><td class="num">${u.sessions}</td><td class="num">${u.traces}</td><td class="num">${Number(u.tokens).toLocaleString()}</td><td class="num">${usd(u.cost)}</td>
+      <td class="num ${u.failed + u.errors ? "bad-t" : ""}">${u.failed + u.errors ? `${u.failed + u.errors} <span class="small muted">(${pct(100 * (u.failed + u.errors) / u.traces, 0)})</span>` : "–"}</td><td class="small">${fbText(u.feedback)}</td></tr>`).join("");
+    $("#rows").innerHTML = append ? $("#rows").innerHTML + h : h || '<tr><td colspan="8" class="empty">No users. Send user_id with your traces to see them here.</td></tr>';
+    $("#cnt").textContent = `${Math.min(offset + d.items.length, d.total)} of ${d.total} users`; $("#more").disabled = offset + d.items.length >= d.total;
+  };
+  $("#uq").oninput = () => { clearTimeout(V._q); V._q = setTimeout(() => { query = $("#uq").value.trim(); offset = 0; load(); }, 300); };
+  $("#us").onchange = () => { sort = $("#us").value; offset = 0; load(); };
+  $("#more").onclick = () => { offset += 50; load(true); };
+  await load();
+};
+async function userDrawer(id) {
+  try {
+    const u = await api(`/api/users/${encodeURIComponent(id)}?project=${P()}`);
+    openDrawer(`<h1 class="mono">${esc(u.id)}</h1><p class="sub">First seen ${esc(when(u.started))} · last seen ${esc(when(u.ended))}</p>
+      <div class="grid g4">${kpi("Requests", u.traces, `${u.sessions} sessions`)}${kpi("Problems", u.failed + u.errors, pct(100 * (u.failed + u.errors) / u.traces, 0) + " of requests", u.failed + u.errors ? "bad-t" : "")}${kpi("Cost", usd(u.cost), `${Number(u.tokens).toLocaleString()} tokens`)}${kpi("Feedback", u.feedback ? pct(u.feedback.avg * 100, 0) : "–", u.feedback ? `👍 share of ${u.feedback.n} votes` : "no votes")}</div>
+      <div class="row mt"><a class="btn" href="#/traces?query=${encodeURIComponent(`user:${u.id}`)}&hours=0">All traces of this user</a><a class="btn" href="#/traces?query=${encodeURIComponent(`user:${u.id} failed:any`)}&hours=0">Only the failed ones</a></div>
+      <h3 class="mt">What they use</h3><table><tbody>${u.by_route.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.traces}</td><td class="num ${r.failed ? "bad-t" : ""}">${r.failed} failed</td></tr>`).join("")}</tbody></table>
+      <h3 class="mt">Sessions</h3><table><tbody>${u.sessions_list.map(s => `<tr class="click" data-session="${esc(s.id)}"><td class="mono">${esc(s.id)}</td><td class="small">${esc(when(s.ended))}</td><td class="num">${s.traces} msgs</td><td class="num ${s.failed + s.errors ? "bad-t" : ""}">${s.failed + s.errors} problems</td><td class="small">${fbText(s.feedback)}</td></tr>`).join("")}</tbody></table>
+      ${u.comments.length ? `<h3 class="mt">What they said</h3>${u.comments.map(c => `<div class="find ${c.value >= 0.5 ? "pass" : "fail"} small">“${esc(c.comment)}” <span class="muted">· ${esc(when(c.created_at))}</span> <a href="#" data-trace="${esc(c.trace_id)}">trace</a></div>`).join("")}` : ""}`, true);
+  } catch (e) { toast(e.message, "bad"); }
+}
+
+/* ------------------------------------------------------------------ Topics */
+V.topics = async (q) => {
+  const hours = Number(q.get("hours") || store.get("topicHours", 24)), route = q.get("route") || "";
+  const d = await api(`/api/topics?${new URLSearchParams({ project: P(), hours, ...(route ? { route } : {}) })}`);
+  const named = d.topics.filter(t => t.keyword), worst = [...named].sort((a, b) => b.fail_rate - a.fail_rate)[0], most = [...named].sort((a, b) => b.n - a.n)[0];
+  const rate = r => `<span class="${r >= 0.2 ? "bad-t" : r >= 0.1 ? "warn-t" : "ok-t"}">${pct(r * 100, 0)}</span>`;
+  view().innerHTML = `<h1>Topics</h1><p class="sub">What your users ask about, grouped automatically, and where the bot fails most. Worked out from the questions themselves, with no AI model involved.</p>
+  <div class="row"><select id="th" aria-label="Time range">${[[6, "Last 6 h"], [24, "Last 24 h"], [168, "Last 7 days"], [0, "All time"]].map(([v, l]) => `<option value="${v}" ${hours === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <select id="tr" aria-label="Route"><option value="">all routes</option>${(OV ? OV.by_route : []).map(r => `<option ${route === r.value ? "selected" : ""}>${esc(r.value)}</option>`).join("")}</select>
+    <span class="small muted">${d.traces.toLocaleString()} questions</span></div>
+  ${most && worst ? `<div class="card mt insight"><b>Most asked:</b> “${esc(most.label)}” (${pct(most.share * 100, 0)} of questions). <b>Handled worst:</b> “${esc(worst.label)}”: ${pct(worst.fail_rate * 100, 0)} of these questions fail${worst.checks[0] ? `, mostly on ${esc(worst.checks[0].name)}` : ""}.</div>` : ""}
+  <div class="card mt"><div class="tbl-wrap"><table><thead><tr><th>Topic</th><th>Volume</th><th class="num">Fail rate</th><th>Failing checks</th><th class="num">Slowest 5%</th><th>Feedback</th><th></th></tr></thead><tbody>
+  ${d.topics.map((t, i) => `<tr><td><b>${esc(t.label)}</b><div class="small muted">${t.examples.map(x => `“${esc(x)}”`).join(" · ")}</div></td>
+    <td style="min-width:120px"><div class="bar"><span style="width:${Math.max(2, t.share * 100 / Math.max(...d.topics.map(x => x.share)) * 100 / 100)}%"></span></div><span class="small muted">${t.n} · ${pct(t.share * 100, 0)}</span></td>
+    <td class="num">${rate(t.fail_rate)}<div class="small muted">${t.problems} problems</div></td><td class="small">${t.checks.map(c => badge(`${c.name} ${c.n}`, "b-bad")).join(" ") || "–"}</td><td class="num">${ms(t.p95_latency_ms)}</td><td class="small">${t.feedback ? fbText(t.feedback) : "–"}</td>
+    <td class="row" style="gap:6px;flex-wrap:nowrap">${t.keyword ? `<a class="btn sm" href="#/traces?query=${encodeURIComponent(`"${t.keyword}"${route ? ` name:${route}` : ""}`)}&hours=${hours}">Traces</a>` : ""}${t.failing_traces.length ? `<button type="button" class="btn sm" data-trev="${i}">Review failures</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="7" class="empty">No questions in this range.</td></tr>'}</tbody></table></div></div>`;
+  $("#th").onchange = () => { store.set("topicHours", $("#th").value); location.hash = `#/topics?hours=${$("#th").value}${route ? `&route=${encodeURIComponent(route)}` : ""}`; };
+  $("#tr").onchange = () => { location.hash = `#/topics?hours=${hours}${$("#tr").value ? `&route=${encodeURIComponent($("#tr").value)}` : ""}`; };
+  $$("[data-trev]").forEach(b => b.onclick = async () => { const t = d.topics[b.dataset.trev], by = needName(); if (!by) return;
+    try { const r = await api("/api/review", { body: { project: P(), trace_ids: t.failing_traces, reason: `Topic: ${t.label}`, by } }); toast(`${r.added} failing answer(s) sent to Human review`, "ok"); refreshStatus(); } catch (e) { toast(e.message, "bad"); } });
+};
+
+/* ------------------------------------------------------------------ Human review (annotation queue) */
+V.review = async (q) => {
+  const status = q.get("status") === "done" ? "done" : "pending";
+  const d = await api(`/api/review?project=${P()}&status=${status}`);
+  view().innerHTML = `<h1>Human review</h1><p class="sub">Answers waiting for a person to judge them. Your rating becomes a score on the trace, and you can turn bad answers into dataset items for testing the next prompt.</p>
+  <div class="row tabs2"><a class="tab ${status === "pending" ? "on" : ""}" href="#/review">To review (${d.pending})</a><a class="tab ${status === "done" ? "on" : ""}" href="#/review?status=done">Reviewed (${d.done})</a>
+    <span class="flex1"></span><span class="small muted">Add answers from Tracing, Topics or any trace. Keys: 1 = good, 2 = bad.</span></div>
+  ${d.items.map((i, k) => `<div class="card mt rv ${k === 0 && status === "pending" ? "hl-soft" : ""}" data-rv="${esc(i.trace_id)}">
+    <div class="row" style="justify-content:space-between"><div class="small muted">${esc(i.reason)} · ${esc(i.name)} · ${mdl(i.model)} · ${esc(when(i.ts))}${i.user_id ? ` · <a href="#" data-user="${esc(i.user_id)}">${esc(i.user_id)}</a>` : ""}</div><a href="#" data-trace="${esc(i.trace_id)}" class="small">Open trace</a></div>
+    <div class="convo"><div class="msg me">${piiMark(i.input || "")}</div><div class="msg bot static">${i.trace_status === "error" ? '<span class="bad-t">The request failed.</span>' : piiMark(i.output || "")}</div></div>
+    <div class="small">${i.eval_failed.map(e => badge(e, "b-bad")).join(" ")} ${scoreChips(i.scores)}</div>
+    ${status === "pending" ? `<div class="row mt"><button type="button" class="btn good" data-rate="1">👍 Good answer</button><button type="button" class="btn danger" data-rate="0">👎 Bad answer</button>
+      <input class="rv-c" placeholder="Why? (optional)" style="flex:1;min-width:200px" aria-label="Comment"><button type="button" class="linkbtn" data-skip>Remove from queue</button></div>`
+      : `<p class="small muted">Reviewed by ${esc(i.done_by || "–")} · ${esc(when(i.done_at))}</p>`}</div>`).join("") || `<div class="card mt empty">${status === "pending" ? "Nothing to review. Send answers here from Tracing (select rows), Topics or a trace." : "Nothing reviewed yet."}</div>`}`;
+  $$("[data-rv]").forEach(card => {
+    const tid = card.dataset.rv;
+    $$("[data-rate]", card).forEach(b => b.onclick = async () => { const by = needName(); if (!by) return;
+      try { await api("/api/scores", { body: { project: P(), trace_id: tid, name: "human_review", value: Number(b.dataset.rate), comment: $(".rv-c", card).value, by } }); toast("Saved", "ok"); refreshStatus(); V.review(q); } catch (e) { toast(e.message, "bad"); } });
+    const sk = $("[data-skip]", card); if (sk) sk.onclick = async () => { await api(`/api/review/${encodeURIComponent(tid)}/remove`, { body: { project: P(), by: me() } }); refreshStatus(); V.review(q); };
+  });
+};
+
+/* ------------------------------------------------------------------ Scores */
+V.scores = async () => {
+  const d = await api(`/api/scores/summary?project=${P()}`);
+  view().innerHTML = `<h1>Scores</h1><p class="sub">Every number attached to your traces: ratings from people on Human review, and feedback your app sends with <code>lumen_sdk.score(trace_id, "user_feedback", 1)</code> or <code>POST /v1/scores</code>.</p>
+  <div class="grid g3">${d.names.map(n => `<div class="card"><div class="row" style="justify-content:space-between"><h2 class="mono">${esc(n.name)}</h2><a class="small" href="#/traces?query=${encodeURIComponent(`scores.${n.name}:<0.5`)}&hours=0">low ones →</a></div>
+    <div class="kpi"><div class="val ${n.avg >= 0.8 ? "ok-t" : n.avg >= 0.5 ? "warn-t" : "bad-t"}">${fmt(n.avg, 2)}</div><div class="note">average of ${n.n} · ${n.low} below 0.5 · range ${fmt(n.min, 1)}–${fmt(n.max, 1)}</div></div>
+    <div class="bar mt"><span style="width:${100 * (n.n - n.low) / n.n}%;background:var(--ok)"></span></div><p class="small muted">${n.human} from people · ${n.api} from your app · last ${esc(when(n.last))}</p></div>`).join("") || '<div class="card empty">No scores yet.</div>'}</div>
+  <div class="card mt"><h2>Latest</h2><div class="tbl-wrap"><table><thead><tr><th>When</th><th>Score</th><th class="num">Value</th><th>From</th><th>Comment</th><th>Question</th></tr></thead><tbody>
+    ${d.recent.map(s => `<tr class="click" data-trace="${esc(s.trace_id)}"><td class="small nowrap">${esc(when(s.created_at))}</td><td class="mono">${esc(s.name)}</td><td class="num ${s.value >= 0.5 ? "ok-t" : "bad-t"}">${fmt(s.value, 2)}</td><td class="small">${s.source === "human" ? esc(s.created_by) : "your app"}</td><td class="small">${esc(s.comment || "")}</td><td class="small muted clip">${esc(s.input || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="empty">No scores yet.</td></tr>'}</tbody></table></div></div>`;
+};
 
 /* ------------------------------------------------------------------ Monitors */
 const DIM_LABEL = { prompt_version: "Prompt version", model: "Model", name: "Route", user_segment: "Customer segment" };
@@ -748,8 +1007,56 @@ async function route() {
   $("#side").classList.remove("on");
   tourAfterRender(path);
 }
-document.addEventListener("click", e => { const a = e.target.closest("[data-trace]"); if (a) { e.preventDefault(); traceDrawer(a.dataset.trace); } });
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-trace],[data-session],[data-user]");
+  if (!a || e.target.closest("input,select,textarea,label")) return;
+  e.preventDefault();
+  if (a.dataset.trace) traceDrawer(a.dataset.trace); else if (a.dataset.session) sessionDrawer(a.dataset.session); else userDrawer(a.dataset.user);
+});
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); return; }
+  if (e.key === "Escape") { if ($("#palette")) closePalette(); else closeDrawer(); return; }
+  if (e.target.closest("input,select,textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const drawerOn = $("#drawer").classList.contains("on");
+  if (drawerOn && $("#tv") && (e.key === "j" || e.key === "k")) { tvStep(e.key === "j" ? 1 : -1); return; }
+  if (!drawerOn && location.hash.startsWith("#/review") && (e.key === "1" || e.key === "2")) {
+    const b = $(`[data-rv] [data-rate="${e.key === "1" ? 1 : 0}"]`); if (b) b.click();
+  }
+});
+
+/* ------------------------------------------------------------------ Go to… (Ctrl K) */
+function openPalette() {
+  if ($("#palette")) return;
+  const pages = NAV.flatMap(([g, items]) => items.filter(x => x[4] !== "demo" || (DEMO && DEMO.demo)).map(([r, l]) => ({ label: l, hint: g, go: () => { location.hash = `#/${r}`; } })));
+  const box = document.createElement("div");
+  box.id = "palette"; box.className = "palette-bg";
+  box.innerHTML = `<div class="palette" role="dialog" aria-label="Go to"><input id="pal-q" placeholder="Go to a page, or paste a trace id, session or user…" autocomplete="off" aria-label="Go to"><div id="pal-list" role="listbox"></div></div>`;
+  document.body.appendChild(box);
+  let sel = 0, items = [];
+  const draw = () => {
+    const q = $("#pal-q").value.trim(), ql = q.toLowerCase();
+    items = pages.filter(p => !ql || p.label.toLowerCase().includes(ql));
+    if (q) {
+      if (/^[0-9a-f-]{6,}$/i.test(q)) items.push({ label: `Open trace ${q}`, hint: "trace", go: () => traceDrawer(q) });
+      items.push({ label: `Search traces for “${q}”`, hint: "Tracing", go: () => { location.hash = `#/traces?query=${encodeURIComponent(q)}&hours=0`; } });
+      if (/^sess/i.test(q)) items.push({ label: `Open session ${q}`, hint: "Sessions", go: () => sessionDrawer(q) });
+      if (/^user/i.test(q)) items.push({ label: `Open user ${q}`, hint: "Users", go: () => userDrawer(q) });
+    }
+    sel = Math.min(sel, Math.max(0, items.length - 1));
+    $("#pal-list").innerHTML = items.map((it, i) => `<button type="button" role="option" class="pal-it ${i === sel ? "on" : ""}" data-i="${i}" aria-selected="${i === sel}">${esc(it.label)}<span class="muted small">${esc(it.hint)}</span></button>`).join("") || '<div class="empty small">Nothing found</div>';
+    $$("[data-i]", box).forEach(b => b.onclick = () => run(Number(b.dataset.i)));
+  };
+  const run = i => { const it = items[i]; closePalette(); if (it) it.go(); };
+  $("#pal-q").oninput = () => { sel = 0; draw(); };
+  $("#pal-q").onkeydown = e => {
+    if (e.key === "ArrowDown") { sel = Math.min(items.length - 1, sel + 1); draw(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); }
+    else if (e.key === "Enter") run(sel);
+  };
+  box.onclick = e => { if (e.target === box) closePalette(); };
+  draw(); $("#pal-q").focus();
+}
+function closePalette() { const p = $("#palette"); if (p) p.remove(); }
 $("#drawer-bg").onclick = closeDrawer;
 $("#menu").onclick = () => $("#side").classList.toggle("on");
 $("#operator").value = store.get("operator", "");
