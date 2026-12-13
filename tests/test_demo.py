@@ -28,7 +28,7 @@ def demo(monkeypatch):
 
 def visitor():
     c = TestClient(app)
-    assert c.get("/").status_code == 200      # opening the page makes the visitor's copy
+    assert c.get("/app").status_code == 200      # opening the page makes the visitor's copy
     return c
 
 
@@ -55,6 +55,15 @@ def test_each_visitor_gets_a_private_working_copy(demo):
     assert traces(b) == base, "another visitor must not see A's changes"
     assert template_count() == base, "the shared template is never written"
     assert a.get("/api/demo").json()["demo"] is True
+
+
+def test_landing_page_makes_no_copy(demo):
+    c = TestClient(app)
+    r = c.get("/")
+    assert r.status_code == 200 and "Agent Evals" in r.text and "/app" in r.text
+    assert sandbox.COOKIE not in c.cookies, "reading the landing page must not create a demo copy"
+    assert c.get("/api/projects").json()["reload"] == "/app"
+    assert c.get("/app").status_code == 200 and sandbox.COOKIE in c.cookies
 
 
 def test_rollback_approval_works_and_stays_private(demo):
@@ -150,7 +159,7 @@ def test_reset_gives_a_fresh_copy(demo):
     old = a.cookies[sandbox.COOKIE]
     assert a.post("/api/demo/reset").json()["ok"]
     a.cookies.clear()
-    a.get("/")
+    a.get("/app")
     assert traces(a) == base
     assert a.cookies[sandbox.COOKIE] != old and not sandbox.exists(old)
 
@@ -180,7 +189,7 @@ def test_demo_off_by_default():
 def test_only_the_page_makes_copies_and_copies_are_bounded(demo, monkeypatch):
     c = TestClient(app)
     r = c.get("/api/projects")                          # an API call never makes a copy
-    assert r.status_code == 409 and r.json()["reload"] == "/" and sandbox.COOKIE not in c.cookies
+    assert r.status_code == 409 and r.json()["reload"] == "/app" and sandbox.COOKIE not in c.cookies
     h = c.get("/api/demo")                              # health checks work without one
     assert h.status_code == 200 and sandbox.COOKIE not in h.cookies
     monkeypatch.setattr(sandbox, "NEW_PER_HOUR", 3)
@@ -188,7 +197,7 @@ def test_only_the_page_makes_copies_and_copies_are_bounded(demo, monkeypatch):
     codes = []
     for _ in range(5):
         c.cookies.clear()
-        codes.append(c.get("/").status_code)
+        codes.append(c.get("/app").status_code)
     assert codes == [200, 200, 200, 429, 429]           # new copies per address per hour
 
 

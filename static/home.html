@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen: Open Source Agent Evals &amp; Observability</title>
+<meta name="description" content="Lumen traces every AI call and agent step, checks each answer, raises plain-English incidents and proposes fixes a person approves. Self-hosted, one SQLite file.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%238b9dff' stroke-width='3'/%3E%3Cpath d='M9 18l4-5 4 4 6-7' fill='none' stroke='%232fbf9b' stroke-width='2.5'/%3E%3C/svg%3E">
+<script>
+  // Old console links (/#/traces …) now live under /app.
+  if (/^#\/./.test(location.hash)) location.replace("/app" + location.hash);
+</script>
+<style>
+:root {
+  --paper: #f7f6f1; --card: #fbfaf6; --ink: #16181d; --sub: #545a66; --faint: #8a909b; --rule: #dcdad2; --rule2: #c9c6bb;
+  --mark: #cfd6ff; --mark2: #bfeedd; --indigo: #4b5bd6; --teal: #1f9b7c; --dark: #16181d;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.55 var(--sans); }
+a { color: inherit; }
+.mono { font-family: var(--mono); }
+kbd { font: 11px var(--mono); border: 1px solid currentColor; border-radius: 3px; padding: 0 5px; margin-left: 8px; opacity: .75; }
+
+/* top */
+.announce { background: var(--dark); color: #fff; text-align: center; font-size: 14px; padding: 6px 12px; }
+.announce a { color: #fff; font-weight: 600; }
+.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 260px 1fr 300px; align-items: center;
+  background: var(--paper); border-bottom: 1px solid var(--rule); }
+.top > div { padding: 12px 20px; }
+.logo { display: flex; align-items: center; gap: 10px; text-decoration: none; font-size: 22px; font-weight: 600; letter-spacing: -.3px; }
+.logo small { display: block; font-size: 10px; font-weight: 500; color: var(--faint); letter-spacing: .3px; margin-top: -4px; }
+.topnav { display: flex; justify-content: center; gap: 22px; border-left: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+.topnav a { text-decoration: none; color: var(--sub); }
+.topnav a:hover { color: var(--ink); }
+.cta { display: flex; justify-content: flex-end; gap: 8px; }
+.btn { display: inline-flex; align-items: center; padding: 7px 12px; border: 1px solid var(--rule2); background: #fff; color: var(--ink);
+  text-decoration: none; font: 500 14px var(--sans); cursor: pointer; border-radius: 2px; white-space: nowrap; }
+.btn:hover { border-color: var(--ink); }
+.btn.dark { background: var(--dark); color: #fff; border-color: var(--dark); }
+.btn.lg { padding: 10px 14px; font-size: 15px; }
+
+/* layout */
+.page { display: grid; grid-template-columns: 260px 1fr 300px; min-height: calc(100vh - 100px); }
+.rail { border-right: 1px solid var(--rule); padding: 0; position: sticky; top: 62px; align-self: start; max-height: calc(100vh - 62px); overflow: auto; }
+.rail section { padding: 18px 20px; border-bottom: 1px solid var(--rule); }
+.rail h4 { margin: 0 0 12px; font-size: 15px; font-weight: 500; display: flex; justify-content: space-between; align-items: baseline; }
+.rail h4 a { font: 11px var(--mono); color: var(--sub); }
+.kv { display: flex; justify-content: space-between; color: var(--sub); padding: 4px 0; font-size: 14px; }
+.kv b { color: var(--ink); font-weight: 500; }
+.log a { display: block; text-decoration: none; padding: 6px 0; color: var(--sub); font-size: 14px; }
+.log a:hover { color: var(--ink); }
+.log span { display: block; font: 11px var(--mono); color: var(--faint); }
+.links a { display: block; padding: 4px 0; color: var(--sub); font-size: 14px; text-decoration: none; }
+.links a:hover { color: var(--ink); text-decoration: underline; }
+.toc { border-left: 1px solid var(--rule); padding: 22px 20px; position: sticky; top: 62px; align-self: start; height: calc(100vh - 62px); display: flex; flex-direction: column; }
+.toc h4 { margin: 0 0 14px; font-weight: 500; font-size: 16px; }
+.toc a { display: block; text-decoration: none; color: var(--sub); padding: 5px 0 5px 14px; border-left: 2px solid var(--rule); }
+.toc a.on { color: var(--ink); border-left-color: var(--ink); }
+.toc .foot { margin-top: auto; display: flex; gap: 10px; align-items: center; justify-content: space-between; padding-top: 14px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--sub); }
+
+/* centre */
+main { padding: 60px 40px 0; background-image: linear-gradient(var(--rule) 1px, transparent 1px), linear-gradient(90deg, var(--rule) 1px, transparent 1px);
+  background-size: 32px 32px; background-position: -1px -1px; background-color: var(--paper); }
+main::before { content: none; }
+.frame { position: relative; max-width: 1060px; margin: 0 auto; background: var(--card); border: 1px solid var(--rule2); }
+.frame::before, .frame::after, .frame > .c1, .frame > .c2 { content: ""; position: absolute; width: 14px; height: 14px; border-color: var(--ink); border-style: solid; }
+.frame::before { top: -4px; left: -4px; border-width: 1px 0 0 1px; }
+.frame::after { top: -4px; right: -4px; border-width: 1px 1px 0 0; }
+.frame > .c1 { bottom: -4px; left: -4px; border-width: 0 0 1px 1px; }
+.frame > .c2 { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
+.facts { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 26px; padding: 14px 20px; border-bottom: 1px solid var(--rule2); color: var(--sub); font-size: 16px; }
+.facts b { color: var(--ink); }
+.facts i { font-style: normal; color: var(--faint); }
+.hero { text-align: center; padding: 56px 24px 60px; }
+h1.big { font-size: clamp(44px, 6.4vw, 84px); line-height: 1.04; letter-spacing: -2px; font-weight: 500; margin: 0 auto 34px; max-width: 900px; }
+h1.big span { background: linear-gradient(transparent 6%, var(--mark) 6%, var(--mark) 94%, transparent 94%); box-decoration-break: clone; -webkit-box-decoration-break: clone; padding: 0 .12em; }
+h1.big span.alt { background: linear-gradient(transparent 6%, var(--mark2) 6%, var(--mark2) 94%, transparent 94%); }
+.lead { max-width: 700px; margin: 0 auto 30px; color: var(--sub); font-size: 18px; }
+.row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.works { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--rule2); }
+.works div { padding: 18px; text-align: center; color: var(--sub); font-size: 14px; border-right: 1px solid var(--rule2); }
+.works div:last-child { border-right: 0; }
+.works b { display: block; color: var(--ink); font-size: 16px; font-weight: 600; margin-bottom: 2px; }
+
+.sec { max-width: 1060px; margin: 0 auto; padding: 80px 0 0; }
+.sec > .eyebrow { font: 12px var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 8px; }
+.sec h2 { font-size: 38px; letter-spacing: -1px; font-weight: 500; margin: 0 0 12px; line-height: 1.15; }
+.sec p.sub { color: var(--sub); font-size: 17px; max-width: 720px; margin: 0 0 28px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--rule2); background: var(--card); }
+.grid > div { padding: 22px; border-right: 1px solid var(--rule2); border-bottom: 1px solid var(--rule2); }
+.grid > div:nth-child(3n) { border-right: 0; }
+.grid > div:nth-last-child(-n+3) { border-bottom: 0; }
+.grid h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+.grid p { margin: 0; color: var(--sub); font-size: 14px; }
+.grid .tag { font: 11px var(--mono); color: var(--indigo); margin-bottom: 10px; display: block; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--rule2); background: var(--card); }
+.two > div { padding: 26px; }
+.two > div + div { border-left: 1px solid var(--rule2); }
+pre { margin: 0; background: #1b1e24; color: #e7e9ee; padding: 18px; font: 13px/1.6 var(--mono); overflow-x: auto; border-radius: 2px; }
+pre .c { color: #8a93a3; } pre .k { color: #a9b4ff; } pre .s { color: #8fe3c5; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips span { border: 1px solid var(--rule2); background: #fff; padding: 6px 10px; font-size: 14px; }
+ol.flow { margin: 0; padding: 0; list-style: none; counter-reset: f; }
+ol.flow li { counter-increment: f; padding: 12px 0 12px 46px; position: relative; border-bottom: 1px solid var(--rule); color: var(--sub); }
+ol.flow li:last-child { border-bottom: 0; }
+ol.flow li::before { content: counter(f); position: absolute; left: 0; top: 11px; width: 28px; height: 28px; border: 1px solid var(--ink); display: grid; place-items: center; font: 13px var(--mono); color: var(--ink); }
+ol.flow b { color: var(--ink); }
+details { border-bottom: 1px solid var(--rule2); padding: 16px 4px; }
+details summary { cursor: pointer; font-size: 17px; font-weight: 500; list-style: none; display: flex; justify-content: space-between; }
+details summary::after { content: "+"; font-family: var(--mono); color: var(--faint); }
+details[open] summary::after { content: "–"; }
+details p { color: var(--sub); margin: 10px 0 0; }
+.faq { border-top: 1px solid var(--rule2); }
+.closing { text-align: center; padding: 70px 20px; border: 1px solid var(--rule2); background: var(--card); margin-top: 80px; }
+.closing h2 { margin-bottom: 18px; }
+footer { max-width: 1060px; margin: 0 auto; padding: 40px 0 60px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; color: var(--sub); font-size: 14px; }
+footer a { color: var(--sub); }
+
+@media (max-width: 1200px) { .page, .top { grid-template-columns: 1fr; } .rail, .toc, .top .topnav { display: none; } .top { grid-template-columns: 1fr auto; } }
+@media (max-width: 760px) { main { padding: 24px 12px 0; } .grid, .two, .works { grid-template-columns: 1fr; } .grid > div { border-right: 0 !important; border-bottom: 1px solid var(--rule2) !important; }
+  .two > div + div { border-left: 0; border-top: 1px solid var(--rule2); } .works div { border-right: 0; border-bottom: 1px solid var(--rule2); } .cta .btn:not(.dark) { display: none; } }
+</style>
+</head>
+<body>
+<div class="announce">New: tracing explorer, sessions, users, topics and human review →
+  <a href="/app#/traces">Try them in the demo</a></div>
+
+<header class="top">
+  <div><a class="logo" href="/" aria-label="Lumen home">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="none" stroke="#4b5bd6" stroke-width="2.6"/><path d="M9 18l4-5 4 4 6-7" fill="none" stroke="#1f9b7c" stroke-width="2.4"/></svg>
+    <span>Lumen<small>open source · self-hosted</small></span></a></div>
+  <nav class="topnav" aria-label="Main">
+    <a href="#features">Product</a><a href="#integrations">Integrations</a><a href="#selfhost">Self-host</a>
+    <a href="#changelog-rail" data-scroll-rail>Changelog</a>
+    <a href="https://github.com/rushi-12320/lumen#readme" target="_blank" rel="noopener">Docs</a>
+  </nav>
+  <div class="cta">
+    <a class="btn dark" href="/app">Launch demo<kbd>L</kbd></a>
+    <a class="btn" href="https://github.com/rushi-12320/lumen" target="_blank" rel="noopener">GitHub<kbd>G</kbd></a>
+  </div>
+</header>
+
+<div class="page">
+  <aside class="rail" aria-label="Project">
+    <section>
+      <h4>Project</h4>
+      <div class="kv">Source code <b><a href="https://github.com/rushi-12320/lumen" target="_blank" rel="noopener">GitHub</a></b></div>
+      <div class="kv">Python SDK <b id="sdkv">0.3.0</b></div>
+      <div class="kv">SDK dependencies <b>none</b></div>
+      <div class="kv">Storage <b>SQLite</b></div>
+      <div class="kv">Hosted LLM key <b>not needed</b></div>
+    </section>
+    <section id="changelog-rail" class="log">
+      <h4>Changelog <a href="https://github.com/rushi-12320/lumen/commits/main" target="_blank" rel="noopener">View all</a></h4>
+      <a href="/app#/traces">Tracing explorer with search, filters and saved views<span>Dec 2026</span></a>
+      <a href="/app#/sessions">Sessions, Users and Topics views<span>Dec 2026</span></a>
+      <a href="/app#/review">Scores API and human review queue<span>Dec 2026</span></a>
+      <a href="/app#/welcome">Guided tour and plain-English incidents<span>Dec 2026</span></a>
+    </section>
+    <section class="links">
+      <h4>Self-hosting guides</h4>
+      <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/DEPLOY.md" target="_blank" rel="noopener">Docker Compose</a>
+      <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/single/GO-LIVE.md" target="_blank" rel="noopener">One server with HTTPS</a>
+      <a href="https://github.com/rushi-12320/lumen/blob/main/render.yaml" target="_blank" rel="noopener">Render blueprint</a>
+      <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/aws/DEPLOY-AWS.md" target="_blank" rel="noopener">AWS</a>
+    </section>
+    <section class="links">
+      <h4>Try in the demo</h4>
+      <a href="/app#/welcome">2-minute guided tour</a>
+      <a href="/app#/traces">Tracing</a>
+      <a href="/app#/monitors">Alerts &amp; incidents</a>
+      <a href="/app#/review">Human review</a>
+    </section>
+  </aside>
+
+  <main>
+    <div class="frame" id="top">
+      <i class="c1"></i><i class="c2"></i>
+      <div class="facts"><span><b>Self-hosted</b> on your server</span><i>·</i><span><b>2 lines</b> to trace a Python app</span><i>·</i><span><b>OpenTelemetry</b> for any language</span></div>
+      <div class="hero">
+        <h1 class="big"><span>Open Source</span><br><span>Agent Evals &amp;</span><br><span class="alt">Observability</span></h1>
+        <p class="lead">Lumen traces every AI call and agent step your team ships, checks each answer for made-up facts, leaked personal data and prompt injection, and tells you in plain words when quality drops and why. Its ops agent proposes the fix; a person approves it.</p>
+        <div class="row">
+          <a class="btn dark lg" href="/app#/welcome">Start the tour<kbd>T</kbd></a>
+          <a class="btn lg" href="https://github.com/rushi-12320/lumen#readme" target="_blank" rel="noopener">Documentation<kbd>D</kbd></a>
+          <a class="btn lg" href="/app">Open the live demo<kbd>L</kbd></a>
+        </div>
+      </div>
+      <div class="works">
+        <div><b>Trace</b>Every request, step by step</div>
+        <div><b>Evaluate</b>Automatic checks and human review</div>
+        <div><b>Alert</b>Incidents with the likely cause</div>
+        <div><b>Fix</b>Agent proposes, a person approves</div>
+      </div>
+    </div>
+
+    <section class="sec" id="features">
+      <div class="eyebrow">Platform</div>
+      <h2>Everything you need to see what your AI is doing</h2>
+      <p class="sub">One console for the whole loop, from a single trace to a fix in production. Every feature below is in the live demo with sample data.</p>
+      <div class="grid">
+        <div><span class="tag">Tracing</span><h3>Search every trace</h3><p>Type <span class="mono">latency:&gt;2 failed:groundedness</span>, filter with counts, see problems over time, and save views.</p></div>
+        <div><span class="tag">Tracing</span><h3>Step-by-step trace view</h3><p>A tree of retrieval, tool and model steps with timings, inputs, outputs and JSON. J/K to move between traces.</p></div>
+        <div><span class="tag">Evaluations</span><h3>Automatic checks</h3><p>Is the answer backed by the documents used? Did it leak personal data? Was the prompt attacked?</p></div>
+        <div><span class="tag">Users</span><h3>Sessions &amp; users</h3><p>Read a whole conversation as a chat. See each user's traces, cost, problems and feedback.</p></div>
+        <div><span class="tag">Insights</span><h3>Topics</h3><p>Groups what people ask about and ranks the topics your bot handles worst. No LLM needed.</p></div>
+        <div><span class="tag">Evaluations</span><h3>Scores &amp; human review</h3><p>Collect thumbs up/down from your app and rate answers in a review queue with keyboard shortcuts.</p></div>
+        <div><span class="tag">Monitoring</span><h3>Alerts in plain words</h3><p>"Answers backed by the help center fell to 67%." With the likely cause and when it started.</p></div>
+        <div><span class="tag">Ops agent</span><h3>Fixes a person approves</h3><p>The agent proposes a rollback or change. Nothing happens until a named person approves it.</p></div>
+        <div><span class="tag">Audit</span><h3>Tamper-evident log</h3><p>Every approval and change is chained with SHA-256, so any edit to history is detectable.</p></div>
+      </div>
+    </section>
+
+    <section class="sec" id="how">
+      <div class="eyebrow">How it works</div>
+      <h2>From a bad answer to a verified fix</h2>
+      <p class="sub">The guided tour walks through this exact story on sample data.</p>
+      <div class="two">
+        <div><ol class="flow">
+          <li><b>An answer goes wrong.</b> A prompt change makes the support bot invent facts.</li>
+          <li><b>Lumen raises an incident.</b> One sentence says what dropped, by how much, and the likely cause.</li>
+          <li><b>The agent proposes a fix.</b> Roll the prompt back to the last good version.</li>
+          <li><b>A person approves.</b> Lumen measures new answers and shows before and after.</li>
+        </ol></div>
+        <div style="display:flex;flex-direction:column;justify-content:center;gap:16px">
+          <p style="margin:0;color:var(--sub)">Takes about two minutes. Your copy of the demo is private and resets on its own.</p>
+          <div><a class="btn dark lg" href="/app#/welcome">Start the tour<kbd>T</kbd></a></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="integrations">
+      <div class="eyebrow">Integrations</div>
+      <h2>Connect an app in two lines</h2>
+      <p class="sub">The Python SDK traces OpenAI, Anthropic and Google Gemini calls (normal, async and streaming). Any other language can send OpenTelemetry.</p>
+      <div class="two">
+        <div><pre><span class="c"># pip install from your own Lumen server</span>
+<span class="k">import</span> lumen_sdk
+lumen_sdk.init(api_key=<span class="s">"lmn_..."</span>, host=<span class="s">"https://your-lumen"</span>)
+
+<span class="c"># later: record what the user thought</span>
+lumen_sdk.score(trace_id, <span class="s">"user_feedback"</span>, <span class="s">1</span>)</pre></div>
+        <div><div class="chips">
+          <span>OpenAI</span><span>Anthropic</span><span>Google Gemini</span><span>Azure OpenAI</span><span>Groq</span><span>Together</span>
+          <span>DeepSeek</span><span>vLLM</span><span>Ollama</span><span>OpenTelemetry</span><span>OpenInference</span><span>OpenLLMetry</span><span>Vercel AI SDK</span>
+        </div><p style="color:var(--sub);font-size:14px;margin:16px 0 0">Providers used through the <span class="mono">openai</span> package are traced too. OTLP over protobuf or JSON at <span class="mono">/v1/otlp/v1/traces</span>.</p></div>
+      </div>
+    </section>
+
+    <section class="sec" id="selfhost">
+      <div class="eyebrow">Self-host</div>
+      <h2>Your data stays on your server</h2>
+      <p class="sub">Lumen runs as one service with one SQLite file. Personal data is masked before it is stored. Optional LLM jobs use your own Ollama and wait for approval.</p>
+      <div class="two">
+        <div><pre><span class="c"># Docker</span>
+git clone https://github.com/rushi-12320/lumen
+cd lumen/deploy
+cp .env.example .env   <span class="c"># your domain + UI password</span>
+docker compose up -d --build
+<span class="c"># open https://your-domain (HTTPS is automatic)</span></pre></div>
+        <div class="links" style="display:flex;flex-direction:column;justify-content:center">
+          <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/DEPLOY.md" target="_blank" rel="noopener">Docker Compose guide →</a>
+          <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/single/GO-LIVE.md" target="_blank" rel="noopener">One server with HTTPS and backups →</a>
+          <a href="https://github.com/rushi-12320/lumen/blob/main/render.yaml" target="_blank" rel="noopener">Render blueprint →</a>
+          <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/aws/DEPLOY-AWS.md" target="_blank" rel="noopener">AWS →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="faq">
+      <div class="eyebrow">FAQ</div>
+      <h2>Questions</h2>
+      <div class="faq">
+        <details><summary>Do I need an OpenAI or other hosted LLM key?</summary><p>No. The checks run without one. Optional LLM jobs (like summaries) use a local Ollama model and only run after a person approves them.</p></details>
+        <details><summary>What does the demo do with what I type?</summary><p>Each visitor gets a private copy of sample data that resets after a period without use. Personal data is masked before storage. Don't enter real secrets.</p></details>
+        <details><summary>Can it change my production prompts on its own?</summary><p>No. The ops agent only proposes. A named person approves every change, and the approval is written to the audit log.</p></details>
+        <details><summary>Which languages are supported?</summary><p>Python through the SDK, and any language that can send OpenTelemetry traces.</p></details>
+      </div>
+    </section>
+
+    <div class="sec"><div class="closing">
+      <h2>See it catch a bad answer</h2>
+      <div class="row"><a class="btn dark lg" href="/app#/welcome">Start the tour<kbd>T</kbd></a><a class="btn lg" href="https://github.com/rushi-12320/lumen" target="_blank" rel="noopener">Star on GitHub<kbd>G</kbd></a></div>
+    </div></div>
+
+    <footer>
+      <span>Built by Rushi · <a href="https://github.com/rushi-12320/lumen" target="_blank" rel="noopener">GitHub</a></span>
+      <span>The demo uses sample data from a fictional company.</span>
+    </footer>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <h4>On this page</h4>
+    <a href="#top">Overview</a><a href="#features">Platform features</a><a href="#how">How it works</a>
+    <a href="#integrations">Integrations</a><a href="#selfhost">Self-host</a><a href="#faq">FAQ</a>
+    <div class="foot"><a href="https://github.com/rushi-12320/lumen" target="_blank" rel="noopener" aria-label="GitHub">
+      <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg></a>
+      <a class="btn dark" href="/app#/welcome">Tour<kbd>T</kbd></a></div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const go = {
+    l: () => location.href = "/app",
+    t: () => location.href = "/app#/welcome",
+    g: () => window.open("https://github.com/rushi-12320/lumen", "_blank", "noopener"),
+    d: () => window.open("https://github.com/rushi-12320/lumen#readme", "_blank", "noopener"),
+  };
+  document.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input,textarea,select")) return;
+    const f = go[e.key.toLowerCase()]; if (f) { e.preventDefault(); f(); }
+  });
+  // On this page: mark the section in view.
+  const links = [...document.querySelectorAll(".toc a[href^='#']")];
+  const secs = links.map(a => document.querySelector(a.getAttribute("href"))).filter(Boolean);
+  const mark = () => {
+    let cur = secs[0];
+    for (const s of secs) if (s.getBoundingClientRect().top < 160) cur = s;
+    links.forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + cur.id));
+  };
+  addEventListener("scroll", mark, { passive: true }); mark();
+  // The SDK version shown is the one this server hands out.
+  fetch("/sdk/").then(r => r.ok ? r.text() : "").then(t => { const m = /SDK ([0-9.]+)/.exec(t); if (m) document.getElementById("sdkv").textContent = m[1]; }).catch(() => {});
+  // Changelog link in the top bar scrolls the side rail into view on wide screens.
+  document.querySelector("[data-scroll-rail]").addEventListener("click", e => {
+    const r = document.getElementById("changelog-rail");
+    if (r.offsetParent) { e.preventDefault(); r.scrollIntoView({ behavior: "smooth" }); r.style.background = "#eef0ff"; setTimeout(() => r.style.background = "", 1200); }
+    else { e.preventDefault(); open("https://github.com/rushi-12320/lumen/commits/main", "_blank", "noopener"); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -11,6 +11,9 @@ secrets, and keep the endpoint private or protect it with HTTPS and a server-sid
 
 ## Try it, then connect an app in two lines
 
+The public demo (`LUMEN_DEMO=sandbox`) opens on a landing page at `/` and the console at `/app`; a visitor's private copy
+of the sample data is made only when they open `/app`. A self-hosted install opens straight on the console at `/`.
+
 - **Try it** (first page of the console and of the public demo): chat with a support bot. By default it uses sample
   responses; the public demo can use an operator-configured Ollama model. Every answer becomes
   a real trace, so you see Lumen mask personal data, check the answer against the articles the bot used, and flag

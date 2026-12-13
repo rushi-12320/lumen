@@ -66,9 +66,9 @@ async def demo_sandbox(request, call_next):
     from fastapi.responses import HTMLResponse, JSONResponse
     from starlette.concurrency import run_in_threadpool
     path, method = request.url.path, request.method
-    is_api = path.startswith("/api/")
-    if not (path == "/" or is_api or path.startswith("/v1/")):
-        return await call_next(request)               # static files, favicon, API docs: no copy needed
+    is_api, is_page = path.startswith("/api/"), path in ("/app", "/app/")
+    if not (is_page or is_api or path.startswith("/v1/")):
+        return await call_next(request)               # landing page, static files, API docs: no copy needed
     new_cookie = None
     if path.startswith("/v1/"):
         sid = sandbox.sandbox_for_key(request.headers.get("x-lumen-key"))
@@ -80,7 +80,7 @@ async def demo_sandbox(request, call_next):
             if path == "/api/demo" and method == "GET":
                 return await call_next(request)       # health checks and the demo banner need no copy
             if is_api:                                # copies are made only by opening the page
-                return JSONResponse({"detail": "Your demo copy has expired. Reload the page.", "reload": "/"}, 409)
+                return JSONResponse({"detail": "Your demo copy has expired. Reload the page.", "reload": "/app"}, 409)
             if not sandbox.allow_new(request.client.host if request.client else "?"):
                 return HTMLResponse("<p>Too many demo copies were opened from your address in the last hour. "
                                     "Please try again later.</p>", 429)
@@ -96,7 +96,7 @@ async def demo_sandbox(request, call_next):
         if not sandbox.allow_write(sid):
             return JSONResponse({"detail": "Too many changes per minute in the demo - wait a moment."}, 429)
     response = await call_next(request)
-    if path == "/":
+    if is_page:
         response.headers["Cache-Control"] = "no-store"     # the page is what makes a visitor's copy: never serve it from cache
     if new_cookie:
         response.set_cookie(sandbox.COOKIE, new_cookie, max_age=sandbox.TTL_S, httponly=True, samesite="lax",
@@ -1207,5 +1207,12 @@ if cloud.ENABLED:                       # Lumen Cloud: website, accounts, teams,
 
 
 @app.get("/")
+def home():
+    """The public demo opens on the landing page; a self-hosted install opens straight on the console."""
+    return FileResponse(os.path.join(STATIC, "home.html" if sandbox.ENABLED else "index.html"))
+
+
+@app.get("/app")
+@app.get("/app/", include_in_schema=False)
 def index():
     return FileResponse(os.path.join(STATIC, "index.html"))
