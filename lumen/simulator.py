@@ -132,7 +132,9 @@ def generate(conn, project_id, n, end=None, seed=None, history=False):
             versions["rag_answer"] = 3 if hours_before <= 6 else 2
             spike = hours_before <= 50 / 60
         traces.append(make_trace(rng, ts.isoformat(), versions, spike))
-    return ingest.ingest_traces(conn, project_id, traces, actor="simulator")
+    res = ingest.ingest_traces(conn, project_id, traces, actor="simulator")
+    res["trace_ids"] = [t["id"] for t in traces]
+    return res
 
 
 def seed_demo(conn):

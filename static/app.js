@@ -7,9 +7,20 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const fmt = (v, d = 1) => v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d);
 const pct = (v, d = 1) => v === null || v === undefined ? "–" : `${Number(v).toFixed(d)}%`;
 const usd = v => v === null || v === undefined ? "–" : v < 0.01 ? `$${Number(v).toFixed(5)}` : `$${Number(v).toFixed(2)}`;
-const ms = v => v === null || v === undefined ? "–" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`;
+const ms = v => v === null || v === undefined ? "–" : v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, "")} s` : `${Math.round(v)} ms`;
 const short = h => h ? `${h.slice(0, 10)}…${h.slice(-6)}` : "–";
-const when = ts => ts ? ts.replace("T", " ").replace("+00:00", "").slice(0, 19) : "–";
+/* times are stored in UTC and shown in the visitor's own time zone */
+const toDate = ts => { if (!ts) return null; const d = new Date(/([zZ]|[+-]\d\d:?\d\d)$/.test(ts) ? ts : `${ts}Z`); return Number.isNaN(d.getTime()) ? null : d; };
+const when = ts => { const d = toDate(ts); return d ? d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "–"; };
+const clock = ts => { const d = toDate(ts); return d ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "–"; };
+const TZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
+const span = m => m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`;
+/* plain-language hints for terms a first-time visitor will not know */
+const tip = (text, title) => `<span class="tip" tabindex="0" title="${esc(title)}">${text}</span>`;
+const MODEL_TIPS = { "fast-model": "Sample name for a small, cheap, fast model (for example a 'mini' model).",
+  "smart-model": "Sample name for a large, more capable and slower model." };
+const mdl = m => MODEL_TIPS[m] ? tip(esc(m), MODEL_TIPS[m]) : esc(m);
+const filt = f => { const k = Object.keys(f || {}); return !k.length ? "all routes" : k.length === 1 && f.name ? `route ${esc(f.name)}` : esc(JSON.stringify(f)); };
 const sleep = t => new Promise(r => setTimeout(r, t));
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* */ } } };
 
@@ -42,13 +53,13 @@ const badge = (t, c) => `<span class="badge ${c}">${esc(t)}</span>`;
 const SC = { pending_approval: "b-warn", critic_blocked: "b-bad", applied: "b-ok", approved: "b-ok", rejected: "b-mute", critic_review: "b-info",
   open: "b-warn", acknowledged: "b-mute", completed: "b-ok", aborted: "b-bad", running: "b-info", match: "b-ok", diverged: "b-bad",
   allow: "b-ok", block: "b-bad", needs_approval: "b-warn", pending: "b-warn", executed: "b-ok", failed: "b-bad", ok: "b-ok", error: "b-bad",
-  high: "b-bad", medium: "b-warn", low: "b-info" };
+  high: "b-bad", medium: "b-warn", low: "b-info", resolved: "b-ok" };
 const st = s => badge(String(s ?? "").replace(/_/g, " "), SC[s] || "b-mute");
 let META = null, OV = null, DEMO = null;
 
 /* ------------------------------------------------------------------ nav + status */
 const NAV = [
-  ["Start", [["playground", "Try it", "✦"]]],
+  ["Start", [["welcome", "Welcome & tour", "★", "", "demo"], ["playground", "Try it", "✦"]]],
   ["Observe", [["", "Overview", "◎"], ["traces", "Traces", "≡"], ["monitors", "Monitors & Incidents", "⚑", "inc"]]],
   ["Improve", [["evals", "Evaluations", "⊿"], ["prompts", "Prompt Registry", "❏"]]],
   ["Agents", [["agents", "Ops Agent", "⟳"], ["approvals", "Approvals", "✓", "appr"]]],
@@ -57,27 +68,36 @@ const NAV = [
 function renderNav() {
   const route = location.hash.replace(/^#\/?/, "").split("?")[0];
   const cnt = OV ? { inc: OV.open_incidents, appr: OV.pending_proposals + OV.pending_llm } : {};
-  $("#nav").innerHTML = NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.map(([r, l, i, k]) =>
+  $("#nav").innerHTML = NAV.map(([g, items]) => `<div class="grp">${g}</div>` + items.filter(x => x[4] !== "demo" || (DEMO && DEMO.demo)).map(([r, l, i, k]) =>
     `<a href="#/${r}" class="${route === r ? "on" : ""}"><span class="ico">${i}</span>${l}${k && cnt[k] ? `<span class="badge ${k === "inc" ? "b-bad" : "b-warn"}">${cnt[k]}</span>` : ""}</a>`).join("")).join("");
+}
+/* Who made it, and what happens to what visitors type. Set LINKEDIN and EMAIL to show those links. */
+const CREDIT = { name: "Rushi", github: "https://github.com/rushi-12320/lumen", linkedin: "", email: "" };
+function renderFoot() {
+  const links = [["GitHub", CREDIT.github], ["LinkedIn", CREDIT.linkedin], ["Email", CREDIT.email && `mailto:${CREDIT.email}`]].filter(x => x[1]);
+  const ttl = DEMO && DEMO.demo ? ` Your demo copy is private to you and deleted after ${DEMO.ttl_minutes} min without use.` : "";
+  $("#side-foot").innerHTML = `<div class="credit">Built by ${esc(CREDIT.name)}${links.map(([l, u]) => ` · <a href="${esc(u)}" target="_blank" rel="noopener">${l}</a>`).join("")}</div>
+    <p class="small">Privacy: email addresses, phone numbers, card numbers, API keys and IP addresses you type are masked before anything is stored. Names are not.${ttl}</p>
+    ${OV ? `<details class="small"><summary>Advanced</summary>${tip("Audit fingerprint", "The Merkle root: one hash that covers every entry in the audit log. If any past entry were edited, it would change.")}<br><code>${esc(short(OV.ledger.merkle_root))}</code></details>` : ""}`;
 }
 async function refreshStatus() {
   try { OV = await api(`/api/overview?project=${P()}&hours=24`); } catch (e) { $("#status-strip").innerHTML = `<span class="chip bad"><span class="dot"></span>${esc(e.message)}</span>`; return; }
-  const s = OV.summary, chip = (c, t) => `<span class="chip ${c}"><span class="dot"></span>${t}</span>`;
+  const chip = (c, t, why) => `<span class="chip ${c}" tabindex="0" title="${esc(why)}"><span class="dot"></span>${t}</span>`;
   $("#status-strip").innerHTML = [
-    chip(OV.last_hour.error_rate > 5 ? "bad" : "ok", `errors ${pct(OV.last_hour.error_rate)} (1h)`),
-    chip(OV.last_hour.p95_latency_ms > 6000 ? "warn" : "ok", `p95 ${ms(OV.last_hour.p95_latency_ms)} (1h)`),
-    chip(OV.agents_paused ? "bad" : "ok", OV.agents_paused ? "agents PAUSED" : "agents active"),
-    chip(OV.ledger.ok ? "ok" : "bad", OV.ledger.ok ? `ledger verified · ${OV.ledger.count}` : "ledger BROKEN"),
-    chip(OV.llm.enabled ? "violet" : "", OV.llm.enabled ? `local LLM ${esc(OV.llm.model)} · approval required` : "local LLM off"),
-    OV.pending_llm ? chip("warn", `${OV.pending_llm} LLM job(s) awaiting permission`) : "",
+    chip(OV.last_hour.error_rate > 5 ? "bad" : "ok", `errors ${pct(OV.last_hour.error_rate)} (1 h)`, "Share of requests that failed in the last hour."),
+    chip(OV.last_hour.p95_latency_ms > 6000 ? "warn" : "ok", `slowest 5%: ${ms(OV.last_hour.p95_latency_ms)}`, "p95 latency: 95% of answers in the last hour were faster than this."),
+    chip(OV.agents_paused ? "bad" : "ok", OV.agents_paused ? "agents PAUSED" : "agents active", "The ops agents that watch for problems and propose fixes. They never change anything without a person's approval."),
+    chip(OV.ledger.ok ? "ok" : "bad", OV.ledger.ok ? "audit log intact" : "audit log BROKEN", `${OV.ledger.count} recorded actions. Each entry carries a fingerprint of the one before it, so any later edit is detected.`),
+    chip(OV.llm.enabled ? "violet" : "", OV.llm.enabled ? `AI summaries: ${esc(OV.llm.model)}` : "AI summaries off",
+      "Lumen can write summaries with a model on your own server (Ollama), only after approval. The checks themselves are rule-based and need no AI model."),
+    OV.pending_llm ? chip("warn", `${OV.pending_llm} AI job(s) awaiting permission`, "Approve or reject them on the Approvals page.") : "",
   ].join("");
-  $("#side-foot").innerHTML = `Merkle root<br><code>${esc(short(OV.ledger.merkle_root))}</code><br><span class="small">Model use follows the configured endpoint</span>`;
-  renderNav();
+  renderFoot(); renderNav();
 }
 async function loadProjects() {
   const ps = await api("/api/projects");
   if (!ps.find(p => p.id === P())) store.set("project", ps[0] ? ps[0].id : "");
-  $("#project").innerHTML = ps.map(p => `<option value="${esc(p.id)}" ${p.id === P() ? "selected" : ""}>${esc(p.name)} · ${p.traces}</option>`).join("");
+  $("#project").innerHTML = ps.map(p => `<option value="${esc(p.id)}" ${p.id === P() ? "selected" : ""}>${esc(p.name)} · ${Number(p.traces).toLocaleString()} traces</option>`).join("");
 }
 function startEvents() {
   const show = e => {
@@ -86,7 +106,7 @@ function startEvents() {
       decision: `<b>human</b> ${esc(e.by)} → ${esc(e.decision)} ${esc(e.id)}`, traces: `<b>ingest</b> ${esc(e.count)} traces`,
       llm_request: `<b>llm gate</b> ${esc(e.id)} ${esc(e.status || "awaiting permission")}`, prompt: `<b>prompt</b> ${esc(e.name)} v${esc(e.version)} ${esc(e.action)} by ${esc(e.by)}`,
       experiment: `<b>eval</b> ${esc(e.name)}`, killswitch: `<b>kill switch</b> ${e.paused ? "paused" : "resumed"} by ${esc(e.by)}` }[e.kind] || esc(e.kind);
-    $("#ticker").innerHTML = `${esc(when(e.ts).slice(11))} · ${t}`;
+    $("#ticker").innerHTML = `${esc(clock(e.ts))} · ${t}`;
   };
   try {
     const es = new EventSource("/api/events/stream");
@@ -119,7 +139,7 @@ function lineChart(points, series, { h = 200, fmtY = v => fmt(v, 0) } = {}) {
     const pts = points.map((p, i) => p[se.key] === null || p[se.key] === undefined ? null : `${x(i)},${y(p[se.key])}`).filter(Boolean);
     s += `<polyline fill="none" stroke="${se.color}" stroke-width="2" points="${pts.join(" ")}"/>`;
   }
-  [0, Math.floor(points.length / 2), points.length - 1].forEach(i => s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${esc(when(points[i].ts).slice(11, 16))}</text>`);
+  [0, Math.floor(points.length / 2), points.length - 1].forEach(i => s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${esc(clock(points[i].ts))}</text>`);
   return s + `</svg><div class="legend">${series.map(se => `<span><i style="background:${se.color}"></i>${esc(se.name)}</span>`).join("")}</div>`;
 }
 
@@ -198,7 +218,7 @@ function playSide() {
   const [cls, text] = bad.length ? ["bad", `Lumen caught ${bad.length} problem${bad.length > 1 ? "s" : ""} in this answer`] : r.flagged ? ["vio", "Answer OK, but the question was flagged"] : ["ok", "All checks passed"];
   el.innerHTML = `<h2>What Lumen saw</h2><div class="verdict ${cls}">${esc(text)}</div>${r.tips.map(x => `<p class="small">${esc(x)}</p>`).join("")}
     <h3 class="mt">Checks</h3>${r.checks.map(c => `<div class="find ${c.passed ? "pass" : c.security ? "warn" : "fail"}">${badge(c.passed ? "pass" : c.security ? "flag" : "fail", c.passed ? "b-ok" : c.security ? "b-vio" : "b-bad")} <b>${esc(c.label)}</b> <span class="small muted">${esc(c.detail)}</span></div>`).join("")}
-    <div class="pstats"><div><b>${ms(r.latency_ms)}</b><span>latency${r.live_model ? "" : " (simulated)"}</span></div><div><b>${r.tokens_in}/${r.tokens_out}</b><span>tokens in / out</span></div><div><b>${usd(r.cost)}</b><span>${esc(r.model)}</span></div><div><b>${r.stored.redactions}</b><span>personal data masked</span></div></div>
+    <div class="pstats"><div><b>${ms(r.latency_ms)}</b><span>latency${r.live_model ? "" : " (simulated)"}</span></div><div><b>${r.tokens_in}/${r.tokens_out}</b><span>tokens in / out</span></div><div><b>${usd(r.cost)}</b><span>${mdl(r.model)}</span></div><div><b>${r.stored.redactions}</b><span>personal data masked</span></div></div>
     <h3 class="mt">Stored in Lumen</h3><div class="small muted">Question</div><div class="txt">${piiMark(r.stored.input)}</div><div class="small muted">Answer</div><div class="txt">${piiMark(r.stored.output)}</div>
     <h3>Articles the bot used</h3>${r.retrieved.length ? r.retrieved.map(d => `<div class="find"><b>${esc(d.title)}</b> <span class="small muted">match ${fmt(d.score, 1)}</span><div class="small">${piiMark(d.text)}</div></div>`).join("") : '<p class="small muted">None matched, so there is nothing to check the answer against.</p>'}
     <div class="row mt"><a href="#" class="btn" data-trace="${esc(r.trace_id)}">Open the full trace</a><a class="btn" href="#/traces">All traces</a></div>`;
@@ -225,9 +245,9 @@ async function playSend(q) {
 V[""] = async () => {
   const o = OV || await api(`/api/overview?project=${P()}&hours=24`);
   const s = o.summary;
-  const brk = (rows, label) => `<div class="tbl-wrap"><table><thead><tr><th>${label}</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">p95</th><th class="num">Cost</th><th class="num">Eval pass</th><th class="num">Grounded</th></tr></thead><tbody>
-    ${rows.map(r => `<tr><td class="mono">${esc(r.value)}</td><td class="num">${r.requests}</td><td class="num">${pct(r.error_rate)}</td><td class="num">${ms(r.p95_latency_ms)}</td><td class="num">${usd(r.cost_total)}</td><td class="num">${pct(r.eval_pass_rate)}</td><td class="num">${fmt(r.groundedness_avg, 2)}</td></tr>`).join("")}</tbody></table></div>`;
-  view().innerHTML = `<h1>Overview</h1><p class="sub">Last 24 h · ${esc(when(o.window.until))} UTC · production prompts ${Object.entries(o.production_prompts).map(([n, v]) => `<span class="mono">${esc(n)} v${v}</span>`).join(", ") || "none"}</p>
+  const brk = (rows, label) => `<div class="tbl-wrap"><table><thead><tr><th>${label}</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">${tip("p95", "95% of requests were faster than this.")}</th><th class="num">Cost</th><th class="num">${tip("Eval pass", "Share of answers that passed every automatic check.")}</th><th class="num">${tip("Grounded", "How much of each answer is backed by the documents the bot retrieved (0 to 1).")}</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td class="mono">${label === "Model" ? mdl(r.value) : esc(r.value)}</td><td class="num">${r.requests}</td><td class="num">${pct(r.error_rate)}</td><td class="num">${ms(r.p95_latency_ms)}</td><td class="num">${usd(r.cost_total)}</td><td class="num">${pct(r.eval_pass_rate)}</td><td class="num">${fmt(r.groundedness_avg, 2)}</td></tr>`).join("")}</tbody></table></div>`;
+  view().innerHTML = `<h1>Overview</h1><p class="sub">Last 24 h up to ${esc(when(o.window.until))}${TZ ? ` (your time zone, ${esc(TZ)})` : ""} · production prompts ${Object.entries(o.production_prompts).map(([n, v]) => `<span class="mono">${esc(n)} v${v}</span>`).join(", ") || "none"}</p>
   <div class="grid g6">${kpi("Requests", s.requests, `${o.last_hour.requests} in the last hour`)}${kpi("Error rate", pct(s.error_rate, 2), `last hour ${pct(o.last_hour.error_rate, 2)}`, s.error_rate > 5 ? "bad-t" : "ok-t")}
     ${kpi("p95 latency", ms(s.p95_latency_ms), `last hour ${ms(o.last_hour.p95_latency_ms)}`, o.last_hour.p95_latency_ms > 6000 ? "warn-t" : "")}
     ${kpi("Cost", usd(s.cost_total), `${usd(s.cost_per_request)} / request`)}${kpi("Eval pass rate", pct(s.eval_pass_rate), `groundedness ${fmt(s.groundedness_avg, 2)}`, s.eval_pass_rate < 90 ? "warn-t" : "ok-t")}
@@ -258,7 +278,7 @@ V.traces = async (q) => {
     if ($("#ff").checked) p.set("failed", "true"); if ($("#fi").checked) p.set("injection", "true"); if ($("#fp").checked) p.set("pii", "true");
     if ($("#fq").value.trim()) p.set("q", $("#fq").value.trim());
     const d = await api(`/api/traces?${p}`);
-    const h = d.items.map(t => `<tr class="click" data-trace="${esc(t.id)}"><td class="mono">${esc(t.id.slice(0, 10))}</td><td class="small">${esc(when(t.ts).slice(5))}</td><td>${esc(t.name)}</td><td class="small">${esc(t.model)}</td>
+    const h = d.items.map(t => `<tr class="click" data-trace="${esc(t.id)}"><td class="mono">${esc(t.id.slice(0, 10))}</td><td class="small">${esc(when(t.ts))}</td><td>${esc(t.name)}</td><td class="small">${mdl(t.model)}</td>
       <td class="small">${t.prompt_version ? `v${esc(t.prompt_version)}` : "–"}</td><td class="num">${ms(t.latency_ms)}</td><td class="num">${t.tokens_in}/${t.tokens_out}</td><td class="num">${usd(t.cost)}</td><td>${st(t.status)}</td>
       <td class="small">${t.eval_failed.map(e => badge(e, "b-bad")).join(" ")}${t.injection ? badge("injection", "b-vio") : ""}${t.redactions ? badge(`${t.redactions} PII redacted`, "b-info") : ""}</td><td class="small muted" style="max-width:260px">${esc(t.input)}</td></tr>`).join("");
     $("#rows").innerHTML = append ? $("#rows").innerHTML + h : (h || `<tr><td colspan="11" class="empty">No traces</td></tr>`);
@@ -277,12 +297,12 @@ async function traceDrawer(id) {
     const d = await api(`/api/traces/${encodeURIComponent(id)}`), t = d.trace;
     const total = Math.max(t.latency_ms, ...d.spans.map(s => (s.start_ms || 0) + (s.latency_ms || 0)), 1);
     const dss = await api(`/api/datasets?project=${P()}`);
-    openDrawer(`<h1 class="mono">${esc(t.name)} · ${esc(t.id.slice(0, 12))}</h1><p class="sub">${esc(when(t.ts))} UTC · ${esc(t.model)} · prompt ${esc(t.prompt_name || "–")} v${esc(t.prompt_version || "–")} · user ${esc(t.user_id || "–")} · ${st(t.status)}</p>
+    openDrawer(`<h1 class="mono">${esc(t.name)} · ${esc(t.id.slice(0, 12))}</h1><p class="sub">${esc(when(t.ts))} · ${mdl(t.model)} · prompt ${esc(t.prompt_name || "–")} v${esc(t.prompt_version || "–")} · user ${esc(t.user_id || "–")} · ${st(t.status)}</p>
       <div class="grid g4">${kpi("Latency", ms(t.latency_ms), "")}${kpi("Tokens", `${t.tokens_in}/${t.tokens_out}`, "in / out")}${kpi("Cost", usd(t.cost), "")}${kpi("PII redacted", t.redactions, t.injection ? "injection attempt!" : "")}</div>
       ${d.causes.length ? `<h3 class="mt">Investigator: likely cause</h3>${d.causes.map(c => `<div class="find fail">
         <b>${esc(c.cause.dimension)} = ${esc(c.cause.value)}</b>${c.cause.new_in_window ? ` ${badge("new in window", "b-vio")}` : ""}
         <p class="small">${esc(META.metrics[c.metric] || c.metric)} was ${fmt(c.cause.window_value, 3)} for this group vs ${fmt(c.cause.others_value, 3)} for other values (${esc(c.cause.compared_with)}); this group is ${pct(c.cause.share * 100, 0)} of traffic.</p>
-        <p class="small muted">Confidence ${pct(c.cause.confidence * 100, 0)} · run ${esc(c.run_id)}${c.first_seen ? ` · first seen ${esc(when(c.first_seen))} UTC` : ""}</p>
+        <p class="small muted">Confidence ${pct(c.cause.confidence * 100, 0)} · run ${esc(c.run_id)}${c.first_seen ? ` · first seen ${esc(when(c.first_seen))}` : ""}</p>
         ${c.incident ? `<p class="small">Incident: ${esc(c.incident.title)} · ${st(c.incident.status)}</p>` : ""}
         <div class="small">Cause evidence: ${c.cause.evidence.map(tl).join(", ")}</div>
         <p class="small muted">This is the Investigator's most likely explanation, not proof. Proposed changes still require a named person's approval.</p>
@@ -299,37 +319,49 @@ async function traceDrawer(id) {
 }
 
 /* ------------------------------------------------------------------ Monitors */
+const DIM_LABEL = { prompt_version: "Prompt version", model: "Model", name: "Route", user_segment: "Customer segment" };
+const causeText = c => c ? `${c.likely ? "Likely cause" : "Possible cause"}: <b>${esc(c.text)}</b>${c.first_seen ? `, live since ${esc(when(c.first_seen))}` : c.new ? ", new in this period" : ""}.` : "";
 V.monitors = async () => {
   const [rules, incs] = await Promise.all([api(`/api/rules?project=${P()}`), api(`/api/incidents?project=${P()}`)]);
   const ops = { gt: ">", lt: "<", gte: "≥", lte: "≤" };
-  view().innerHTML = `<h1>Monitors & Incidents</h1><p class="sub">Alert rules are evaluated by the Monitor agent against a baseline. Breaches become incidents; the Investigator explains them.</p>
-  <div class="card"><h2>Alert rules</h2><div class="tbl-wrap"><table><thead><tr><th>Rule</th><th>Condition</th><th>Window</th><th>Filter</th><th>Severity</th><th>Enabled</th></tr></thead><tbody>
-    ${rules.map(r => `<tr><td>${esc(r.name)}</td><td class="mono">${esc(META.metrics[r.metric])} ${ops[r.op]} ${r.threshold}</td><td>${r.window_min} min</td><td class="small">${esc(JSON.stringify(r.filter))}</td><td>${st(r.severity)}</td>
+  const open = incs.filter(i => i.status === "open").length;
+  view().innerHTML = `<h1>Monitors & Incidents</h1><p class="sub">Lumen checks your alert rules against recent traffic. When one is broken it raises an incident, explains it in plain words and names the likely cause.</p>
+  <div class="card"><h2>Incidents ${open ? badge(`${open} open`, "b-bad") : badge("none open", "b-ok")}</h2>
+    ${incs.map(i => { const x = i.explain || {}; return `<div class="inc ${esc(i.status)}" data-inc="${esc(i.id)}" role="button" tabindex="0">
+      <div class="inc-head">${st(i.severity)} <b>${esc(x.rule || i.title)}</b> ${st(i.status)}<span class="small muted inc-when">${esc(when(i.created_at))}</span></div>
+      <p>${esc(x.summary || i.title)}</p>${x.cause ? `<p class="small">${causeText(x.cause)}</p>` : ""}
+      <div class="row small">${i.status === "open" ? `<button class="btn sm" data-ack="${esc(i.id)}">Acknowledge</button>` : ""}<a href="#/approvals" data-stop>See the proposed fix →</a><span class="muted">${i.evidence.length} example traces · click for details</span></div></div>`; }).join("") || '<div class="empty">No incidents</div>'}</div>
+  <div class="card mt"><h2>Alert rules</h2><div class="tbl-wrap"><table><thead><tr><th>Rule</th><th>Fires when</th><th>Looks at</th><th>Applies to</th><th>Severity</th><th>On</th></tr></thead><tbody>
+    ${rules.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(META.metrics[r.metric])} ${ops[r.op]} ${r.metric.includes("latency") ? esc(ms(r.threshold)) : r.threshold}</td><td>last ${esc(span(r.window_min))}</td><td class="small">${filt(r.filter)}</td><td>${st(r.severity)}</td>
       <td><input type="checkbox" data-rule="${esc(r.id)}" ${r.enabled ? "checked" : ""} aria-label="enable ${esc(r.name)}"></td></tr>`).join("")}</tbody></table></div>
-    <h3 class="mt">New rule</h3><div class="row"><input id="rn" placeholder="name"><select id="rm">${Object.entries(META.metrics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+    <details class="mt"><summary>Add a rule</summary><div class="row mt"><input id="rn" placeholder="name"><select id="rm">${Object.entries(META.metrics).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
       <select id="ro"><option value="gt">&gt;</option><option value="lt">&lt;</option></select><input id="rt" type="number" step="any" placeholder="threshold" style="width:110px">
-      <input id="rw" type="number" value="60" style="width:80px" aria-label="window minutes"> min <input id="rf" placeholder="route filter (optional)" style="width:170px">
-      <select id="rs"><option>medium</option><option>high</option><option>low</option></select><button class="btn primary" id="radd">Add rule</button></div></div>
-  <div class="card mt"><h2>Incidents</h2><div class="tbl-wrap"><table><thead><tr><th>Severity</th><th>Incident</th><th>Raised</th><th class="num">Evidence</th><th>Status</th><th></th></tr></thead><tbody>
-    ${incs.map(i => `<tr class="click" data-inc="${esc(i.id)}"><td>${st(i.severity)}</td><td>${esc(i.title)}<div class="small muted">${esc(i.id)} · run ${esc(i.run_id)}</div></td><td class="small">${esc(when(i.created_at))}</td><td class="num">${i.evidence.length}</td><td>${st(i.status)}</td>
-      <td>${i.status === "open" ? `<button class="btn sm" data-ack="${esc(i.id)}">Acknowledge</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">No incidents</td></tr>`}</tbody></table></div></div>`;
+      <input id="rw" type="number" value="60" style="width:80px" aria-label="window minutes"> min <input id="rf" placeholder="route (optional)" style="width:170px">
+      <select id="rs"><option>medium</option><option>high</option><option>low</option></select><button class="btn primary" id="radd">Add rule</button></div></details></div>`;
   $$("[data-rule]").forEach(c => c.onchange = async () => { const by = needName(); if (!by) { c.checked = !c.checked; return; } await api(`/api/rules/${c.dataset.rule}/toggle`, { body: { enabled: c.checked, by } }); toast("Rule updated", "ok"); });
   $("#radd").onclick = async () => {
     const by = needName(); if (!by) return;
     try { await api("/api/rules", { body: { project: P(), name: $("#rn").value, metric: $("#rm").value, op: $("#ro").value, threshold: Number($("#rt").value), window_min: Number($("#rw").value), filter: $("#rf").value ? { name: $("#rf").value } : {}, severity: $("#rs").value, by } }); toast("Rule added", "ok"); V.monitors(); } catch (e) { toast(e.message, "bad"); }
   };
+  $$("[data-stop]").forEach(a => a.onclick = ev => ev.stopPropagation());
   $$("[data-ack]").forEach(b => b.onclick = async ev => { ev.stopPropagation(); const by = needName(); if (!by) return; await api(`/api/incidents/${b.dataset.ack}/ack`, { body: { by } }); refreshStatus(); V.monitors(); });
-  $$("[data-inc]").forEach(r => r.onclick = async () => {
-    const i = incs.find(x => x.id === r.dataset.inc);
+  const openInc = async id => {
+    const i = incs.find(x => x.id === id), x = i.explain || {};
     const run = await api(`/api/runs/${i.run_id}`).catch(() => null);
-    const f = run && run.summary && run.summary.findings ? run.summary.findings.find(x => i.title.startsWith(x.rule)) : null;
-    openDrawer(`<h1>${esc(i.title)}</h1><p class="sub">${st(i.severity)} · ${esc(i.id)} · ${esc(when(i.created_at))}</p>
-      <div class="grid g3">${kpi("Window value", fmt(i.detail.value, 3), `${i.detail.n_window} traces · ${i.detail.window_min} min`)}${kpi("Baseline", fmt(i.detail.baseline, 3), `${i.detail.n_baseline} traces`)}${kpi("Threshold", `${ops[i.detail.op]} ${i.detail.threshold}`, esc(META.metrics[i.detail.metric]))}</div>
-      <h3 class="mt">Investigator - root-cause hypotheses</h3>${f && f.hypotheses.length ? `<table><thead><tr><th>Segment</th><th class="num">Value</th><th class="num">Others</th><th class="num">Share</th><th class="num">Confidence</th></tr></thead><tbody>
-        ${f.hypotheses.map(h => `<tr><td class="mono">${esc(h.dimension)} = ${esc(h.value)} ${h.new_in_window ? badge("new", "b-vio") : ""}</td><td class="num">${fmt(h.window_value, 3)}</td><td class="num">${fmt(h.others_value, 3)}<div class="small muted">${esc(h.compared_with)}</div></td><td class="num">${pct(h.share * 100, 0)}</td><td class="num">${h.confidence}</td></tr>`).join("")}</tbody></table>
-        ${f.first_seen ? `<p class="small">First seen ${esc(when(f.first_seen))} UTC.</p>` : ""}` : '<p class="muted small">No single segment explains it.</p>'}
-      <h3 class="mt">Evidence traces</h3><div class="small">${i.evidence.map(tl).join(", ")}</div>`);
-  });
+    const f = run && run.summary && run.summary.findings ? run.summary.findings.find(y => y.rule === x.rule) : null;
+    const val = v => i.detail.metric && i.detail.metric.includes("latency") ? ms(v) : i.detail.metric === "groundedness_avg" ? pct(v * 100, 0) : fmt(v, i.detail.metric && i.detail.metric.includes("rate") ? 1 : 0);
+    openDrawer(`<h1>${esc(x.rule || i.title)}</h1><p class="sub">${st(i.severity)} ${st(i.status)} · raised ${esc(when(i.created_at))}</p>
+      <p class="lead">${esc(x.summary || "")}</p>${x.cause ? `<p>${causeText(x.cause)}</p>` : ""}
+      <div class="grid g3">${kpi(`Last ${esc(x.window_text || span(i.detail.window_min))}`, esc(x.value_text ?? "–"), `${i.detail.n_window} traces`)}${kpi("Usually", esc(x.baseline_text ?? "–"), i.detail.n_baseline ? `${i.detail.n_baseline} earlier traces` : "no earlier data")}${kpi("Limit", esc(x.threshold_text ?? "–"), esc(META.metrics[i.detail.metric] || ""))}</div>
+      <h3 class="mt">Why Lumen suspects it</h3><p class="small muted">The Investigator compares groups of traffic. A group that is much worse than everything else is the likely cause. This is evidence, not proof.</p>
+      ${f && f.hypotheses.length ? `<div class="tbl-wrap"><table><thead><tr><th>Group</th><th class="num">This group</th><th class="num">Everything else</th><th class="num">Share of traffic</th><th class="num">Confidence</th></tr></thead><tbody>
+        ${f.hypotheses.map(h => `<tr><td>${esc(DIM_LABEL[h.dimension] || h.dimension)}: <b>${h.dimension === "model" ? mdl(h.value) : esc(h.value)}</b> ${h.new_in_window ? badge("new", "b-vio") : ""}</td><td class="num">${val(h.window_value)}</td><td class="num">${val(h.others_value)}</td><td class="num">${pct(h.share * 100, 0)}</td><td class="num">${pct(h.confidence * 100, 0)}</td></tr>`).join("")}</tbody></table></div>`
+        : '<p class="muted small">No single group explains it.</p>'}
+      <div class="row mt"><a class="btn primary" href="#/approvals">See the proposed fix</a></div>
+      <h3 class="mt">Example traces</h3><div class="small">${i.evidence.map(tl).join(", ")}</div>
+      <details class="small mt"><summary>Technical details</summary>${esc(i.id)} · run ${esc(i.run_id)} · ${esc(i.title)}</details>`);
+  };
+  $$("[data-inc]").forEach(r => { r.onclick = () => openInc(r.dataset.inc); r.onkeydown = e => { if (e.key === "Enter" && e.target === r) openInc(r.dataset.inc); }; });
 };
 
 /* ------------------------------------------------------------------ Ops agent */
@@ -455,7 +487,7 @@ V.prompts = async () => {
   view().innerHTML = `<h1>Prompt Registry</h1><p class="sub">Versioned prompts your app fetches at runtime (<code>lumen.get_prompt(name)</code>). A version reaches production only with a passing release gate and a named approver; rollbacks come from the ops agent after the Critic checks them.</p>
   ${pls.map(p => `<div class="card mt"><div class="row" style="justify-content:space-between"><h2 class="mono">${esc(p.name)}</h2><span>${Object.entries(p.labels).map(([l, v]) => badge(`${l} → v${v.version}`, l === "production" ? "b-ok" : "b-mute")).join(" ")}</span></div>
     <div class="tbl-wrap"><table><thead><tr><th>Version</th><th>Model</th><th>Created</th><th>Note</th><th>Release gate</th><th></th></tr></thead><tbody>
-    ${p.versions.map(v => `<tr><td>v${v.version} ${p.labels.production && p.labels.production.version === v.version ? badge("production", "b-ok") : ""}</td><td class="small">${esc(v.model)}</td><td class="small">${esc(when(v.created_at))} · ${esc(v.created_by)}</td><td class="small">${esc(v.note || "")}</td>
+    ${p.versions.map(v => `<tr><td>v${v.version} ${p.labels.production && p.labels.production.version === v.version ? badge("production", "b-ok") : ""}</td><td class="small">${mdl(v.model)}</td><td class="small">${esc(when(v.created_at))} · ${esc(v.created_by)}</td><td class="small">${esc(v.note || "")}</td>
       <td>${v.gate ? badge(v.gate.passed ? "passed" : "failed", v.gate.passed ? "b-ok" : "b-bad") : '<span class="small muted">no experiment</span>'}</td>
       <td class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-show="${esc(p.name)}|${v.version}">Template</button>${!(p.labels.production && p.labels.production.version === v.version) ? `<button class="btn sm" data-promote="${esc(p.name)}|${v.version}">Promote</button>` : ""}</td></tr>`).join("")}</tbody></table></div></div>`).join("")}
   <div class="card mt"><h2>New version</h2><div class="grid g3"><label class="fld">Prompt name<input id="pn" placeholder="rag_answer"></label><label class="fld">Model<input id="pm" value="smart-model"></label><label class="fld">Note<input id="pnote"></label></div>
@@ -479,7 +511,7 @@ V.approvals = async () => {
     <div class="grid g4 mt">${kpi("Calls", r.n_calls, "one per item")}${kpi("Est. tokens", r.est_tokens.toLocaleString(), "in + max out")}${kpi("Model", esc(r.model), "local")}${kpi("Endpoint", `<span style="font-size:13px" class="mono">${esc(r.endpoint)}</span>`, "data stays on this network")}</div>
     <h3 class="mt">Exactly what will be sent (first prompt, PII redacted)</h3><div class="txt">${esc(r.preview)}</div>
     <div class="row"><button class="btn good" data-llm="approve" data-id="${esc(r.id)}">Approve & run</button><button class="btn danger" data-llm="reject" data-id="${esc(r.id)}">Reject</button></div></div>`).join("") || '<div class="card empty">No LLM requests waiting.</div>'}
-  <h2 class="mt2">Agent proposals (${open.length})</h2>${open.map(p => `<div class="card mt"><div class="row" style="justify-content:space-between"><div><b>${esc(p.title)}</b><div class="small muted">${esc(p.id)} · ${esc(p.kind.replace("_", " "))} · ${esc(when(p.created_at))} · run ${esc(p.run_id)}</div></div>${st(p.status)}</div>
+  <h2 class="mt2">Agent proposals (${open.length})</h2>${open.map(p => `<div class="card mt" data-prop="${esc(p.id)}" data-kind="${esc(p.kind)}"><div class="row" style="justify-content:space-between"><div><b>${esc(p.title)}</b><div class="small muted">${esc(p.id)} · ${esc(p.kind.replace("_", " "))} · ${esc(when(p.created_at))} · run ${esc(p.run_id)}</div></div>${st(p.status)}</div>
     ${p.payload.action ? `<p class="small">${esc(p.payload.action)}</p>` : ""}${p.kind === "rollback_prompt" ? `<p class="small">Production '${esc(p.payload.prompt)}' v${p.payload.from} → v${p.payload.to} · ${esc(p.payload.metric)} ${fmt(p.payload.window_value, 3)} vs ${fmt(p.payload.others_value, 3)} for other versions</p>` : ""}
     <h3 class="mt">Critic</h3>${(p.critic || []).map(f => `<div class="find ${f.result}">${badge(f.result, f.result === "pass" ? "b-ok" : f.result === "warn" ? "b-warn" : "b-bad")} <b>${esc(f.check)}</b> <span class="small muted">${esc(f.detail)}</span></div>`).join("")}
     <p class="small muted">Evidence: ${p.evidence.slice(0, 10).map(tl).join(", ")}${p.evidence.length > 10 ? ` +${p.evidence.length - 10}` : ""}</p>
@@ -497,7 +529,10 @@ V.approvals = async () => {
   $$("[data-dec]").forEach(b => b.onclick = async () => {
     const by = needName(); if (!by) return;
     try { const r = await api(`/api/proposals/${b.dataset.id}/decision`, { body: { decision: b.dataset.dec, by, note: ($(`[data-note="${b.dataset.id}"]`) || {}).value || "" } });
-      toast(r.ok ? `${r.status}${r.production ? ` - production is now v${r.production}` : ""}${r.added ? ` - ${r.added} items added` : ""}` : `Blocked: ${(r.reasons || []).join("; ")}`, r.ok ? "ok" : "bad"); } catch (e) { toast(e.message, "bad"); }
+      const inc = (r.incidents || []).map(i => `incident ${i.status}`).join(", ");
+      toast(r.ok ? `${r.status}${r.production ? ` - production is now v${r.production}` : ""}${r.added ? ` - ${r.added} items added` : ""}${inc ? ` - ${inc}` : ""}` : `Blocked: ${(r.reasons || []).join("; ")}`, r.ok ? "ok" : "bad");
+      if (r.ok && r.production && tourStep() === 3) { await refreshStatus(); return tourGo(4); }
+    } catch (e) { toast(e.message, "bad"); }
     refreshStatus(); V.approvals();
   });
 };
@@ -589,6 +624,120 @@ OTEL_EXPORTER_OTLP_TRACES_HEADERS=x-lumen-key=lmn_…</code>
   $("#padd").onclick = async () => { const by = needName(); if (!by) return; const r = await api("/api/projects", { body: { name: $("#pnm").value, by } }); store.set("project", r.id); await loadProjects(); refreshStatus(); V.settings(); };
 };
 
+/* ------------------------------------------------------------------ Welcome, guided tour, before & after */
+const TOUR_KEY = "lumenTour";
+const tourStep = () => { try { return Number(sessionStorage.getItem(TOUR_KEY) || 0); } catch { return 0; } };
+const TOUR = {
+  1: { route: "playground", title: "A bad answer",
+    text: "This support bot runs prompt v3, which went live 6 hours ago. Ask it something the help center doesn't cover: it makes up an answer, and Lumen flags it on the right.",
+    act: [["Ask: “Do you have an office in Pune?”", () => tourAsk("chatty", "Do you have an office in Pune?")],
+      ["Also try: the bot that leaks a staff contact", () => tourAsk("leaky", "How do I reset my password?")]] },
+  2: { route: "monitors", title: "The alert",
+    text: "Lumen saw that answers stopped being backed by the help center, raised an incident and traced it to prompt v3. The highlighted incident says it in one sentence." },
+  3: { route: "approvals", title: "Approve the fix",
+    text: "The ops agent proposes rolling the prompt back to v2. Nothing changes until a named person approves it. Click “Approve rollback” on the highlighted card." },
+  4: { route: "result", title: "Before and after",
+    text: "The rollback is live, and Lumen checks new answers the same way, so you can see the fix worked." },
+};
+let STORY = null;
+async function tourAsk(variant, q) {
+  PLAY.variant = variant; store.set("playVariant", variant);
+  if (location.hash !== "#/playground") { location.hash = "#/playground"; return; }
+  await V.playground();
+  playSend(q);
+}
+function tourGo(n) {
+  try { n ? sessionStorage.setItem(TOUR_KEY, String(n)) : sessionStorage.removeItem(TOUR_KEY); } catch { /* */ }
+  const s = TOUR[n];
+  if (s && location.hash !== `#/${s.route}`) location.hash = `#/${s.route}`;
+  else if (s) route();
+  else renderTour();
+}
+function renderTour() {
+  const n = tourStep(), s = TOUR[n];
+  let bar = $("#tourbar");
+  document.body.classList.toggle("touring", !!s);
+  if (!s) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement("div"); bar.id = "tourbar"; bar.className = "tourbar";
+    bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Guided tour");
+    document.body.appendChild(bar);
+  }
+  bar.innerHTML = `<div class="tb-n">Tour · step ${n} of 4</div>
+    <div class="tb-body"><b>${esc(s.title)}.</b> ${esc(s.text)}${s.act ? `<div class="row tb-act">${s.act.map((a, k) => `<button type="button" class="btn sm ${k ? "" : "primary"}" data-tact="${k}">${esc(a[0])}</button>`).join("")}</div>` : ""}</div>
+    <div class="tb-nav">${n > 1 ? '<button type="button" class="btn sm" id="tb-back">Back</button>' : ""}${n < 4 ? '<button type="button" class="btn primary sm" id="tb-next">Next</button>' : '<button type="button" class="btn primary sm" id="tb-done">Finish</button>'}<button type="button" class="linkbtn" id="tb-exit">Exit tour</button></div>`;
+  $$("[data-tact]", bar).forEach(b => b.onclick = () => s.act[Number(b.dataset.tact)][1]());
+  if ($("#tb-back")) $("#tb-back").onclick = () => tourGo(n - 1);
+  if ($("#tb-next")) $("#tb-next").onclick = () => tourGo(n + 1);
+  if ($("#tb-done")) $("#tb-done").onclick = () => { tourGo(0); toast("Tour finished. Everything stays open to explore.", "ok"); };
+  $("#tb-exit").onclick = () => tourGo(0);
+}
+async function tourAfterRender(path) {
+  const n = tourStep(), s = TOUR[n];
+  renderTour();
+  if (!s || s.route !== path) return;
+  let el = null;
+  if (n === 2) {
+    try { STORY = await api(`/api/story?project=${P()}`); } catch { return; }
+    el = STORY.incident && $(`[data-inc="${STORY.incident.id}"]`);
+  }
+  if (n === 3) el = $('[data-kind="rollback_prompt"]');
+  if (el) { el.classList.add("hl"); el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+}
+
+V.welcome = async () => {
+  view().innerHTML = `<section class="hero">
+    <div class="eyebrow">Lumen · live demo</div>
+    <h1>Catch your AI support bot making things up or leaking customer data, before your customers see it.</h1>
+    <p class="lead">For teams running an AI chatbot or assistant in production. Lumen checks every answer, raises an alert when quality drops, names the likely cause and proposes a fix that a person approves.</p>
+    <div class="row"><button type="button" class="btn primary lg" id="tour-go">Start the 2-minute tour</button><a class="btn lg" href="#/playground">Explore on my own</a></div>
+    <div class="grid g3 mt2">
+      <div class="card"><div class="step-n">1</div><h3>See a bad answer</h3><p class="small muted">Chat with a sample support bot that invents answers, and watch Lumen catch it.</p></div>
+      <div class="card"><div class="step-n">2</div><h3>Get the alert</h3><p class="small muted">One sentence says what went wrong, and the likely cause: a prompt change 6 hours ago.</p></div>
+      <div class="card"><div class="step-n">3</div><h3>Approve the fix</h3><p class="small muted">Approve the proposed rollback, then see before and after numbers.</p></div>
+    </div>
+    <p class="small muted mt">Sample data from a fictional company. This copy is private to you${DEMO && DEMO.demo ? ` and resets after ${DEMO.ttl_minutes} min without use` : ""}.</p>
+  </section>`;
+  $("#tour-go").onclick = () => tourGo(1);
+};
+
+V.result = async () => {
+  const s = STORY = await api(`/api/story?project=${P()}`);
+  if (!s.available) { view().innerHTML = `<h1>Before and after</h1><div class="card empty">This project has no proposed fix to show. Switch to the demo project.</div>`; return; }
+  const pr = s.proposal, inc = s.incident || {};
+  if (pr.status !== "applied") {
+    view().innerHTML = `<h1>Before and after</h1><div class="card"><p>The fix hasn't been approved yet, so there is nothing to compare.</p><div class="row"><button type="button" class="btn primary" id="ba-back">Approve the rollback</button></div></div>`;
+    $("#ba-back").onclick = () => tourGo(3);
+    return;
+  }
+  const nx = nextStep();
+  view().innerHTML = `<h1>Before and after</h1><p class="sub">Approved by ${esc(pr.decided_by || "–")} on ${esc(when(pr.decided_at))}. The approval is recorded in the audit log.</p>
+  <div class="card"><div class="tbl-wrap"><table class="ba"><thead><tr><th></th><th>Before the fix</th><th>After the fix</th></tr></thead><tbody>
+    <tr><td>Answers backed by the help center${inc.route ? ` <span class="small muted">(${esc(inc.route)})</span>` : ""}</td><td class="bad-t big">${esc(inc.before_text || "–")}</td><td class="big" id="ba-after"><span class="muted small">measuring…</span></td></tr>
+    <tr><td>Open incidents</td><td class="bad-t big">${s.open_incidents + s.resolved_incidents}</td><td class="ok-t big">${s.open_incidents}</td></tr>
+    <tr><td>${esc(pr.prompt)} prompt in production</td><td>v${esc(pr.from)}</td><td>v${esc(s.production)}</td></tr>
+    <tr><td>This incident</td><td>${st("open")}</td><td>${st(inc.status)}</td></tr>
+  </tbody></table></div><p class="small muted" id="ba-note"></p></div>
+  <div class="card mt"><h2>What you just saw</h2><ol class="small">
+    <li>Every answer was checked against the articles the bot used, and personal data was masked before storage.</li>
+    <li>When answers got worse, Lumen raised an incident in plain words and named the likely cause.</li>
+    <li>The ops agent proposed a fix. Nothing changed until a person approved it.</li>
+    <li>New answers are checked the same way, so you can see whether the fix worked.</li></ol>
+    <div class="row mt"><a class="btn primary" href="${esc(nx.href)}">${esc(nx.label)}</a><a class="btn" href="#/monitors">See the other incidents</a><a class="btn" href="#/">Explore the dashboard</a></div></div>`;
+  const key = `lumenAfter:${pr.id}`;
+  let r = null;
+  try { r = JSON.parse(sessionStorage.getItem(key) || "null"); } catch { /* */ }
+  if (!r) {
+    try { r = await api("/api/story/after", { body: { project: P(), n: 50 } }); sessionStorage.setItem(key, JSON.stringify(r)); refreshStatus(); }
+    catch (e) { $("#ba-after").innerHTML = `<span class="small bad-t">${esc(e.message)}</span>`; return; }
+  }
+  if (!$("#ba-after")) return;
+  const lowerIsWorse = ["groundedness_avg", "eval_pass_rate"].includes(inc.metric);
+  const good = r.after !== null && inc.threshold !== undefined && (lowerIsWorse ? r.after >= inc.threshold : r.after <= inc.threshold);
+  $("#ba-after").innerHTML = `<span class="${good ? "ok-t" : "warn-t"}">${esc(r.after_text || "–")}</span>`;
+  $("#ba-note").textContent = `"After" is measured on ${r.answers} new sample answers, generated just now with prompt v${r.prompt_versions.join(", v")}. The target is ${r.threshold_text}.`;
+};
+
 /* ------------------------------------------------------------------ router */
 async function route() {
   closeDrawer();
@@ -597,6 +746,7 @@ async function route() {
   view().innerHTML = `<p class="muted">Loading…</p>`;
   try { await (V[path] || V[""])(new URLSearchParams(qs || "")); } catch (e) { view().innerHTML = errCard(e); }
   $("#side").classList.remove("on");
+  tourAfterRender(path);
 }
 document.addEventListener("click", e => { const a = e.target.closest("[data-trace]"); if (a) { e.preventDefault(); traceDrawer(a.dataset.trace); } });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
@@ -611,14 +761,26 @@ async function demoBanner() {
   DEMO = d;
   if (!d.demo) return;
   if (!me()) { $("#operator").value = "Demo visitor"; }
-  if (!location.hash) history.replaceState(null, "", "#/playground");      // a first visit starts hands-on
+  if (!location.hash) history.replaceState(null, "", "#/welcome");      // a first visit starts with what Lumen is for
   const b = document.createElement("div");
   b.className = "demo-banner";
-  b.innerHTML = `<b>Live demo</b>, your own private copy with sample data. Start with <a href="#/playground">Try it</a>: chat with the bot and see what Lumen checks. Then open the incident on <a href="#/monitors">Monitors</a> and approve the fix on <a href="#/approvals">Approvals</a>. Changes are visible only to you and reset after ${d.ttl_minutes} min without use. <button class="btn" id="demo-reset">Start over</button>`;
+  b.innerHTML = `<b>Live demo</b> with sample data, private to you. It resets after ${d.ttl_minutes} min without use. <button class="btn" id="demo-tour">Take the 2-minute tour</button> <button class="btn" id="demo-reset">Start over</button>`;
   $(".main").insertBefore(b, $("#ticker"));
-  $("#demo-reset").onclick = async () => { await api("/api/demo/reset", { method: "POST" }); location.hash = ""; location.reload(); };
+  $("#demo-tour").onclick = () => tourGo(1);
+  $("#demo-reset").onclick = async () => {
+    await api("/api/demo/reset", { method: "POST" });
+    try { sessionStorage.clear(); } catch { /* */ }
+    location.hash = ""; location.reload();
+  };
 }
+/* First paint: the menu and a message right away, because the API can take a while on a server that was asleep. */
+renderNav(); renderFoot();
+const bootSlow = setTimeout(() => {
+  const b = $("#boot");
+  if (b) b.innerHTML = `<b>Starting up…</b><br>The demo server goes to sleep when nobody uses it, and takes up to a minute to wake. This page will load by itself.`;
+}, 3000);
 (async () => {
-  try { await demoBanner(); META = await api("/api/meta"); await loadProjects(); } catch (e) { view().innerHTML = errCard(e); return; }
-  await refreshStatus(); startEvents(); route(); setInterval(refreshStatus, 20000);
+  try { await demoBanner(); renderNav(); renderFoot(); [META] = await Promise.all([api("/api/meta"), loadProjects()]); }
+  catch (e) { clearTimeout(bootSlow); view().innerHTML = errCard(e); return; }
+  await refreshStatus(); clearTimeout(bootSlow); startEvents(); route(); setInterval(refreshStatus, 20000);
 })();

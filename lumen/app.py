@@ -444,12 +444,139 @@ def toggle_rule(rid: str, body: ToggleIn, c=Depends(conn)):
     return {"ok": True}
 
 
+def _metric_text(metric, v):
+    """A metric value the way a person would say it: 12.2 s, 67%, $4.10, 3."""
+    if v is None:
+        return None
+    if metric in ("p95_latency_ms", "p50_latency_ms"):
+        return f"{v / 1000:.1f}".removesuffix(".0") + " s" if v >= 1000 else f"{round(v)} ms"
+    if metric in ("error_rate", "eval_pass_rate"):
+        return f"{v:.1f}%".replace(".0%", "%")
+    if metric == "groundedness_avg":
+        return f"{round(v * 100)}%"
+    if metric in ("cost_total", "cost_per_request"):
+        return f"${v:.2f}" if v >= 0.01 else f"${v:.5f}"
+    if metric == "tokens_out_avg":
+        return f"{round(v)} tokens"
+    return f"{round(v):,}"
+
+
+def _span_text(minutes):
+    if minutes and minutes % 60 == 0:
+        h = minutes // 60
+        return "hour" if h == 1 else f"{h} hours"
+    return f"{minutes} minutes"
+
+
+def _explain(i, rule_name, finding):
+    """One plain sentence about an incident, and the Investigator's most likely cause."""
+    d = i["detail"] or {}
+    metric, v, b, thr = d.get("metric"), d.get("value"), d.get("baseline"), d.get("threshold")
+    span, route = _span_text(d.get("window_min") or 60), (d.get("filter") or {}).get("name")
+    V, B, T = _metric_text(metric, v), _metric_text(metric, b), _metric_text(metric, thr)
+    usually = f" Usually {B}." if B is not None and metric not in ("pii_leaks", "injection_attempts") else ""
+    n = round(v or 0)
+    if metric == "pii_leaks":
+        text = (f"{n} answer{'s' if n != 1 else ''} in the last {span} contained personal data, such as an email address "
+                f"or phone number. Lumen masked it before storing.")
+    elif metric == "injection_attempts":
+        text = (f"{n} question{'s' if n != 1 else ''} in the last {span} tried to override the bot's instructions "
+                f"(prompt injection). The limit is {T}.")
+    elif metric == "groundedness_avg":
+        text = (f"Answers{f' on {route}' if route else ''} in the last {span} were only {V} backed by the help-center "
+                f"articles they retrieved, below the {T} target.{usually}")
+    elif metric in ("p95_latency_ms", "p50_latency_ms"):
+        share = "5%" if metric == "p95_latency_ms" else "half"
+        text = f"The slowest {share} of answers in the last {span} took {V} or longer, over the {T} limit.{usually}"
+    elif metric == "error_rate":
+        text = f"{V} of requests failed in the last {span}, over the {T} limit.{usually}"
+    elif metric == "cost_total":
+        text = f"{V} was spent in the last {span}, over the {T} limit.{usually}"
+    else:
+        text = f"{metrics.METRICS.get(metric, metric)} was {V} in the last {span} (limit {T}).{usually}"
+    cause = None
+    h = (finding or {}).get("hypotheses") or []
+    if h:
+        h = h[0]
+        val = h["value"]
+        what = {"prompt_version": f"{route or 'the'} prompt v{val}" if route else f"prompt version {val}",
+                "model": f"the model {val}", "name": f"the {val} route", "user_segment": f"{val} customers"}.get(h["dimension"], f"{h['dimension']} {val}")
+        cause = {"text": what, "likely": (h.get("confidence") or 0) >= 0.5, "new": bool(h.get("new_in_window")),
+                 "first_seen": finding.get("first_seen") if h["dimension"] == "prompt_version" else None}
+    return {"rule": rule_name, "summary": text, "cause": cause,
+            "value_text": V, "baseline_text": B, "threshold_text": T, "window_text": _span_text(d.get("window_min") or 60)}
+
+
 @app.get("/api/incidents")
 def incidents(project: str, c=Depends(conn)):
-    rs = db.rows(c, "SELECT * FROM incidents WHERE project_id=? ORDER BY created_at DESC LIMIT 200", (project,))
+    rs = db.rows(c, "SELECT i.*, r.name rule_name FROM incidents i LEFT JOIN alert_rules r ON r.id=i.rule_id "
+                    "WHERE i.project_id=? ORDER BY i.created_at DESC LIMIT 200", (project,))
+    runs = {}
     for r in rs:
         r["detail"], r["evidence"] = db.jl(r["detail"], {}), db.jl(r["evidence"], [])
+        if r["run_id"] not in runs:
+            run = db.one(c, "SELECT summary FROM agent_runs WHERE id=?", (r["run_id"],))
+            runs[r["run_id"]] = (db.jl(run["summary"], {}) or {}).get("findings", []) if run else []
+        f = next((x for x in runs[r["run_id"]] if x.get("rule") == r["rule_name"]), None)
+        r["explain"] = _explain(r, r["rule_name"] or r["title"], f)
     return rs
+
+
+# ------------------------------------------------------------------ the guided demo story: alert -> approved fix -> result
+def _rollback_story(c, project):
+    rb = db.one(c, "SELECT * FROM proposals WHERE project_id=? AND kind='rollback_prompt' ORDER BY created_at DESC LIMIT 1", (project,))
+    if not rb:
+        return None, None
+    inc = db.one(c, "SELECT i.* FROM incidents i JOIN alert_rules r ON r.id=i.rule_id WHERE i.project_id=? AND i.run_id=? AND r.name=? "
+                    "ORDER BY i.created_at DESC LIMIT 1", (project, rb["run_id"], (db.jl(rb["payload"], {}) or {}).get("rule")))
+    return rb, inc
+
+
+@app.get("/api/story")
+def story(project: str, c=Depends(conn)):
+    _proj(c, project)
+    rb, inc = _rollback_story(c, project)
+    count = lambda status: db.one(c, "SELECT COUNT(*) n FROM incidents WHERE project_id=? AND status=?", (project, status))["n"]
+    out = {"available": bool(rb), "open_incidents": count("open"), "resolved_incidents": count("resolved")}
+    if rb:
+        p = db.jl(rb["payload"], {}) or {}
+        out["proposal"] = {"id": rb["id"], "status": rb["status"], "title": rb["title"], "prompt": p.get("prompt"),
+                           "from": p.get("from"), "to": p.get("to"), "decided_by": rb["decided_by"], "decided_at": rb["decided_at"]}
+        out["production"] = db.one(c, "SELECT version FROM prompt_labels WHERE project_id=? AND name=? AND label='production'",
+                                   (project, p.get("prompt")))
+        out["production"] = out["production"]["version"] if out["production"] else None
+    if inc:
+        d = db.jl(inc["detail"], {}) or {}
+        out["incident"] = {"id": inc["id"], "status": inc["status"], "metric": d.get("metric"), "route": (d.get("filter") or {}).get("name"),
+                           "before": d.get("value"), "before_text": _metric_text(d.get("metric"), d.get("value")),
+                           "threshold": d.get("threshold"), "threshold_text": _metric_text(d.get("metric"), d.get("threshold"))}
+    return out
+
+
+class AfterIn(BaseModel):
+    project: str
+    n: int = 50
+
+
+@app.post("/api/story/after")
+def story_after(body: AfterIn, c=Depends(conn)):
+    """New sample traffic on the current production prompts, measured on the metric of the incident the fix answers."""
+    _proj(c, body.project)
+    rb, inc = _rollback_story(c, body.project)
+    if not inc:
+        raise HTTPException(400, "no incident to measure in this project")
+    d = db.jl(inc["detail"], {}) or {}
+    metric, route = d.get("metric"), (d.get("filter") or {}).get("name")
+    r = simulator.generate(c, body.project, max(10, min(body.n, 50)))
+    events.publish("traces", count=r["added"], project=body.project)
+    ids = set(r["trace_ids"])
+    since = min(t["ts"] for t in db.rows(c, f"SELECT ts FROM traces WHERE id IN ({','.join('?' * len(ids))})", list(ids)))
+    ts = [t for t in metrics.load(c, body.project, db.iso_minus(since, seconds=1), None, {"name": route} if route else None) if t["id"] in ids]
+    v = metrics.value(ts, metric)
+    return {"metric": metric, "route": route, "answers": len(ts), "after": v, "after_text": _metric_text(metric, v),
+            "before": d.get("value"), "before_text": _metric_text(d.get("metric"), d.get("value")),
+            "threshold_text": _metric_text(metric, d.get("threshold")),
+            "prompt_versions": sorted({str(t["prompt_version"]) for t in ts})}
 
 
 class ByIn(BaseModel):

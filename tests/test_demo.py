@@ -70,6 +70,39 @@ def test_rollback_approval_works_and_stays_private(demo):
     c.close()
 
 
+def test_incidents_are_explained_in_plain_words(demo):
+    a = visitor()
+    incs = {i["explain"]["rule"]: i["explain"] for i in a.get(f"/api/incidents?project={PID}").json()}
+    g = incs["RAG groundedness"]
+    assert "67%" in g["summary"] and "75%" in g["summary"] and "2 hours" in g["summary"]
+    assert g["cause"]["text"] == "rag_answer prompt v3" and g["cause"]["likely"] and g["cause"]["first_seen"]
+    lat = incs["p95 latency"]["summary"]
+    assert " s or longer" in lat and "12163" not in lat and "6 s limit" in lat
+    assert "24 hours" in incs["PII leak in output"]["summary"]
+
+
+def test_approving_the_rollback_resolves_its_incident_and_shows_the_result(demo):
+    a = visitor()
+    before = a.get(f"/api/story?project={PID}").json()
+    assert before["available"] and before["incident"]["status"] == "open" and before["proposal"]["status"] == "pending_approval"
+    open_before = a.get(f"/api/overview?project={PID}").json()["open_incidents"]
+    r = a.post(f"/api/proposals/{before['proposal']['id']}/decision", json={"decision": "approve", "by": "Demo visitor"}).json()
+    assert r["incidents"] == [{"id": before["incident"]["id"], "status": "resolved"}]
+    assert a.get(f"/api/overview?project={PID}").json()["open_incidents"] == open_before - 1
+    after = a.get(f"/api/story?project={PID}").json()
+    assert after["incident"]["status"] == "resolved" and after["production"] == 2 and after["resolved_incidents"] == 1
+    m = a.post("/api/story/after", json={"project": PID}).json()
+    assert m["answers"] > 0 and m["prompt_versions"] == ["2"] and m["after"] > m["before"]
+    assert any(e["event_type"] == "INCIDENT_RESOLVED" for e in a.get("/api/ledger?event_type=INCIDENT_RESOLVED").json()["items"])
+
+
+def test_accepting_an_advisory_only_acknowledges_its_incident(demo):
+    a = visitor()
+    adv = next(p for p in a.get(f"/api/proposals?project={PID}").json() if p["kind"] == "advisory")
+    r = a.post(f"/api/proposals/{adv['id']}/decision", json={"decision": "approve", "by": "Demo visitor"}).json()
+    assert r["ok"] and [i["status"] for i in r["incidents"]] == ["acknowledged"]
+
+
 def test_sdk_key_routes_to_the_visitors_sandbox(demo):
     a, b = visitor(), visitor()
     key = a.post("/api/keys", json={"project": PID, "name": "my app", "by": "Demo visitor"}).json()["key"]
