@@ -125,8 +125,8 @@ footer a { color: var(--sub); }
 </style>
 </head>
 <body>
-<div class="announce">New: tracing explorer, sessions, users, topics and human review →
-  <a href="/app#/traces">Try them in the demo</a></div>
+<div class="announce">New: custom dashboards, evaluators and a prompt playground →
+  <a href="/app#/dashboards">Try them in the demo</a></div>
 
 <header class="top">
   <div><a class="logo" href="/" aria-label="Lumen home">
@@ -155,6 +155,7 @@ footer a { color: var(--sub); }
     </section>
     <section id="changelog-rail" class="log">
       <h4>Changelog <a href="https://github.com/rushi-12320/lumen/commits/main" target="_blank" rel="noopener">View all</a></h4>
+      <a href="/app#/dashboards">Custom dashboards, evaluators and a prompt playground<span>Dec 2026</span></a>
       <a href="/app#/traces">Tracing explorer with search, filters and saved views<span>Dec 2026</span></a>
       <a href="/app#/sessions">Sessions, Users and Topics views<span>Dec 2026</span></a>
       <a href="/app#/review">Scores API and human review queue<span>Dec 2026</span></a>
@@ -211,6 +212,9 @@ footer a { color: var(--sub); }
         <div><span class="tag">Monitoring</span><h3>Alerts in plain words</h3><p>"Answers backed by the help center fell to 67%." With the likely cause and when it started.</p></div>
         <div><span class="tag">Ops agent</span><h3>Fixes a person approves</h3><p>The agent proposes a rollback or change. Nothing happens until a named person approves it.</p></div>
         <div><span class="tag">Audit</span><h3>Tamper-evident log</h3><p>Every approval and change is chained with SHA-256, so any edit to history is detectable.</p></div>
+        <div><span class="tag">Dashboards</span><h3>Your own charts</h3><p>Any metric, split by route, model, prompt version or user, over any search. p95 latency by model in three clicks.</p></div>
+        <div><span class="tag">Evaluations</span><h3>Custom evaluators</h3><p>Write the rule ("never promise a callback"), test it on recent traffic, and every new trace is scored.</p></div>
+        <div><span class="tag">Prompts</span><h3>Prompt playground</h3><p>Run prompt versions side by side on the same question and see which one passes the checks, and at what cost.</p></div>
       </div>
     </section>
 

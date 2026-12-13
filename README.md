@@ -83,6 +83,10 @@ Your app picks up the change because it reads `lumen.get_prompt("rag_answer")`.
 | Tracing explorer | Search language (`latency:>2 model:x failed:groundedness feedback:down scores.name:<0.5 -name:chat`), filter panel with counts, time histogram, preset and saved views, bulk send to review (`lumen/explore.py`). Trace view: nested step tree, Preview / Checks / Scores / JSON, J/K to move between traces |
 | Sessions & users | Conversations read as a chat; per-user usage, cost, problems and feedback (`lumen/feedback.py`) |
 | Topics | What users ask about, grouped without an LLM, ranked by failure rate (`lumen/topics.py`) |
+| Dashboards | Build charts from any metric (traces, latency p50/p95/p99, cost, tokens, errors, any check, any score) split by route, model, prompt version, user or status, over any Tracing search; save and share them (`lumen/dashboards.py`) |
+| Evaluators | Your own rules (contains / avoids words, pattern, length, JSON keys, latency, cost) on the traces a search matches. Test on recent traffic first; once created, every new matching trace is scored (`lumen/custom_evals.py`) |
+| Prompt playground | Edit a prompt, fill `{variables}`, run versions side by side, see the checks, latency and cost, save the winner as a new version (`lumen/promptlab.py`). Uses `LUMEN_DEMO_LLM_URL` (Ollama) when set, otherwise a sample model |
+| Comments | Notes on any trace for your team; personal data masked before storage |
 | Scores & human review | People rate answers in a review queue; apps send feedback with `lumen_sdk.score(trace_id, "user_feedback", 1)` or `POST /v1/scores` |
 | Monitoring | Dashboards by route / model / prompt version / segment, alert rules, incidents with root-cause tables |
 | Evaluation | Datasets (JSONL/CSV or from traces), experiments (upload outputs, or generate with the local LLM after approval), A/B compare with bootstrap CI and sign test, LLM judge (local, approval-gated) |

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import agents, approvals, cloud, db, evals, evaluators, events, explore, feedback, ingest, ledger, llm_gate, metrics, otlp, \
-    playground, prompts, redteam, sandbox, sdkdist, simulator, topics
+    playground, prompts, redteam, sandbox, sdkdist, simulator, topics, dashboards, custom_evals, promptlab
 from .guardrails import DEFAULT_POLICY, authorize, get_policy, set_policy
 
 STATIC = os.path.join(os.path.dirname(__file__), "..", "static")
@@ -454,7 +455,8 @@ def trace(tid: str, c=Depends(conn)):
     review = db.one(c, "SELECT status, reason FROM review_queue WHERE project_id=? AND trace_id=?", (t["project_id"], tid))
     return {"trace": t, "spans": spans,
             "evals": db.rows(c, "SELECT evaluator, score, passed, detail FROM evals WHERE trace_id=? ORDER BY evaluator", (tid,)),
-            "causes": causes, "scores": feedback.scores_for(c, t["project_id"], [tid]).get(tid, []), "review": review}
+            "causes": causes, "scores": feedback.scores_for(c, t["project_id"], [tid]).get(tid, []), "review": review,
+            "comments": feedback.comments(c, t["project_id"], tid)}
 
 
 # ------------------------------------------------------------------ sessions, users, scores, human review
@@ -529,6 +531,170 @@ class ReviewRemoveIn(BaseModel):
 @app.post("/api/review/{tid}/remove")
 def review_remove(tid: str, body: ReviewRemoveIn, c=Depends(conn)):
     return feedback.queue_remove(c, body.project, tid, body.by)
+
+
+class CommentIn(BaseModel):
+    project: str
+    trace_id: str
+    text: str
+    by: str
+
+
+@app.get("/api/comments")
+def comment_list(project: str, trace_id: str, c=Depends(conn)):
+    return feedback.comments(c, project, trace_id)
+
+
+@app.post("/api/comments")
+def comment_add(body: CommentIn, c=Depends(conn)):
+    _proj(c, body.project)
+    return _nf(feedback.add_comment, c, body.project, body.trace_id, body.text, body.by)
+
+
+# ------------------------------------------------------------------ dashboards
+def _dash(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except (dashboards.NotFound, custom_evals.NotFound) as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:                     # includes a bad search (explore.QueryError)
+        raise HTTPException(400, str(e))
+
+
+class DashboardIn(BaseModel):
+    project: str
+    id: Optional[str] = None
+    name: str
+    description: str = ""
+    widgets: list = Field(default_factory=list)
+    by: str
+
+
+class WidgetQueryIn(BaseModel):
+    project: str
+    widget: dict
+
+
+class ByIn(BaseModel):
+    project: str
+    by: str = ""
+
+
+@app.get("/api/dashboards")
+def dashboard_list(project: str, c=Depends(conn)):
+    return dashboards.listing(c, project)
+
+
+@app.get("/api/dashboards/meta")
+def dashboard_meta(project: str, c=Depends(conn)):
+    return dashboards.meta(c, project)
+
+
+@app.post("/api/dashboards/query")
+def dashboard_query(body: WidgetQueryIn, c=Depends(conn)):
+    return _dash(dashboards.query, c, body.project, body.widget)
+
+
+@app.get("/api/dashboards/{did}")
+def dashboard_get(did: str, project: str, c=Depends(conn)):
+    return _dash(dashboards.get, c, project, did)
+
+
+@app.post("/api/dashboards")
+def dashboard_save(body: DashboardIn, c=Depends(conn)):
+    _proj(c, body.project)
+    return _dash(dashboards.save, c, body.project, body.model_dump(exclude={"project", "by"}), body.by)
+
+
+@app.post("/api/dashboards/{did}/delete")
+def dashboard_delete(did: str, body: ByIn, c=Depends(conn)):
+    return _dash(dashboards.delete, c, body.project, did, body.by)
+
+
+# ------------------------------------------------------------------ evaluators (your own rules, scored on every new trace)
+class EvaluatorIn(BaseModel):
+    project: str
+    name: str
+    kind: str
+    config: dict = Field(default_factory=dict)
+    query: str = ""
+    description: str = ""
+    by: str = ""
+    backfill_hours: float = 24
+
+
+class EvaluatorToggleIn(BaseModel):
+    project: str
+    enabled: bool
+    by: str = ""
+
+
+class EvaluatorRunIn(BaseModel):
+    project: str
+    hours: float = 24
+    by: str = ""
+
+
+@app.get("/api/evaluators")
+def evaluator_list(project: str, hours: float = 24, c=Depends(conn)):
+    since = db.iso_minus(db.now_iso(), hours=hours)
+    built = {r["evaluator"]: r for r in db.rows(c, "SELECT e.evaluator, COUNT(*) n, SUM(e.passed) passed FROM evals e JOIN traces t "
+                                                   "ON t.id=e.trace_id WHERE t.project_id=? AND t.ts>? GROUP BY e.evaluator", (project, since))}
+    builtin = [{"name": k, "description": evaluators.DESCRIPTIONS.get(k, ""), "security": k in evaluators.SECURITY_SIGNALS,
+                "checked": built.get(k, {}).get("n", 0),
+                "pass_rate": round(100 * built[k]["passed"] / built[k]["n"], 1) if built.get(k, {}).get("n") else None}
+               for k in evaluators.ONLINE]
+    return {"builtin": builtin, "custom": custom_evals.listing(c, project), "kinds": custom_evals.KINDS}
+
+
+@app.post("/api/evaluators/test")
+def evaluator_test(body: EvaluatorIn, c=Depends(conn)):
+    return _dash(custom_evals.test, c, body.project, body.model_dump())
+
+
+@app.post("/api/evaluators")
+def evaluator_create(body: EvaluatorIn, c=Depends(conn)):
+    _proj(c, body.project)
+    hours = max(0.0, min(body.backfill_hours, 24 * 7))
+    return _dash(custom_evals.create, c, body.project, body.model_dump(), body.by, hours)
+
+
+@app.post("/api/evaluators/{eid}/toggle")
+def evaluator_toggle(eid: str, body: EvaluatorToggleIn, c=Depends(conn)):
+    return _dash(custom_evals.set_enabled, c, body.project, eid, body.enabled, body.by)
+
+
+@app.post("/api/evaluators/{eid}/run")
+def evaluator_run(eid: str, body: EvaluatorRunIn, c=Depends(conn)):
+    return _dash(custom_evals.run, c, body.project, eid, hours=max(0.1, min(body.hours, 24 * 7)))
+
+
+@app.post("/api/evaluators/{eid}/delete")
+def evaluator_delete(eid: str, body: ByIn, c=Depends(conn)):
+    return _dash(custom_evals.delete, c, body.project, eid, body.by)
+
+
+# ------------------------------------------------------------------ prompt playground
+class LabRunIn(BaseModel):
+    project: str
+    template: str
+    values: dict = Field(default_factory=dict)
+    model: str = "smart-model"
+    prompt_name: Optional[str] = None
+    base_version: Optional[str] = None
+    label: Optional[str] = None
+
+
+@app.get("/api/lab")
+def lab_info():
+    return promptlab.info()
+
+
+@app.post("/api/lab/run")
+def lab_run(body: LabRunIn, c=Depends(conn)):
+    _proj(c, body.project)
+    label = re.sub(r"[^A-Za-z0-9_.:-]", "", body.label or "")[:40] or None
+    return _dash(promptlab.run, c, body.project, body.template, body.values, body.model, body.prompt_name, body.base_version, label)
 
 
 class RuleIn(BaseModel):

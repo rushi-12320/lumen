@@ -219,3 +219,31 @@ def user(conn, project_id, user_id):
                                "WHERE s.project_id=? AND t.user_id=? AND s.comment IS NOT NULL ORDER BY s.created_at DESC LIMIT 20",
                          (project_id, user_id))
     return s
+
+
+# ------------------------------------------------------------------ comments on traces
+def comments(conn, project_id, trace_id):
+    return rows(conn, "SELECT id, text, created_at, created_by FROM comments WHERE project_id=? AND trace_id=? ORDER BY created_at",
+                (project_id, trace_id))
+
+
+def add_comment(conn, project_id, trace_id, text, by):
+    by = (by or "").strip()[:80]
+    if not by:
+        raise ValueError("a name is required")
+    text = str(text or "").strip()
+    if not text:
+        raise ValueError("write a comment first")
+    if len(text) > 2000:
+        raise ValueError("a comment can be up to 2000 characters")
+    if not one(conn, "SELECT 1 FROM traces WHERE id=? AND project_id=?", (trace_id, project_id)):
+        raise NotFound(f"trace {trace_id} not found")
+    if get_policy(conn).get("redact_pii", True):
+        text = redact(text)[0]
+    if (one(conn, "SELECT COUNT(*) n FROM comments WHERE project_id=? AND trace_id=?", (project_id, trace_id)) or {"n": 0})["n"] >= 200:
+        raise ValueError("this trace already has 200 comments")
+    cid = "CMT-" + uuid.uuid4().hex[:10].upper()
+    with tx(conn):
+        conn.execute("INSERT INTO comments VALUES(?,?,?,?,?,?)", (cid, project_id, trace_id, text, now_iso(), by))
+        ledger.append(conn, "COMMENT_ADDED", f"human:{by}", trace_id, {"comment": cid})
+    return {"id": cid, "trace_id": trace_id, "text": text, "created_by": by}

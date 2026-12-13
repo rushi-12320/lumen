@@ -79,7 +79,7 @@ def parse(query):
                 frag, a = f"EXISTS (SELECT 1 FROM scores s WHERE s.trace_id=t.id AND s.name=? AND s.value {OPS[op]} ?)", [key[7:], _num(val, key)]
             else:
                 raise QueryError(f"unknown filter '{key}'. Try: {', '.join(KEYS)}")
-        parts.append(f"NOT ({frag})" if neg else f"({frag})")
+        parts.append(f"NOT COALESCE(({frag}), 0)" if neg else f"({frag})")   # -model:x keeps traces that have no model
         args += a
     return " AND ".join(parts), args
 

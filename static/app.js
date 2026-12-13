@@ -60,9 +60,10 @@ let META = null, OV = null, DEMO = null;
 /* ------------------------------------------------------------------ nav + status */
 const NAV = [
   ["Start", [["welcome", "Welcome & tour", "★", "", "demo"], ["playground", "Try it", "✦"]]],
-  ["Observe", [["", "Home", "◎"], ["traces", "Tracing", "≡"], ["sessions", "Sessions", "☰"], ["users", "Users", "☺"], ["topics", "Topics", "◇"],
+  ["Observe", [["", "Home", "◎"], ["dashboards", "Dashboards", "▦"], ["traces", "Tracing", "≡"], ["sessions", "Sessions", "☰"], ["users", "Users", "☺"], ["topics", "Topics", "◇"],
     ["monitors", "Alerts & Incidents", "⚑", "inc"]]],
-  ["Evaluate", [["review", "Human review", "✎", "rev"], ["scores", "Scores", "◆"], ["evals", "Datasets & Experiments", "⊿"], ["prompts", "Prompts", "❏"]]],
+  ["Evaluate", [["review", "Human review", "✎", "rev"], ["scores", "Scores", "◆"], ["evaluators", "Evaluators", "✓"], ["evals", "Datasets & Experiments", "⊿"]]],
+  ["Prompts", [["prompts", "Prompt management", "❏"], ["lab", "Prompt playground", "▷"]]],
   ["Agents", [["agents", "Ops Agent", "⟳"], ["approvals", "Approvals", "✓", "appr"]]],
   ["Govern", [["guardrails", "Guardrails", "⛨"], ["ledger", "Audit Ledger", "⛓"], ["settings", "Settings & Keys", "⚙"]]],
 ];
@@ -412,7 +413,7 @@ function renderTV() {
       <div class="kvs">${chip("Latency", ms(sp ? sp.latency_ms : t.latency_ms))}${chip("Status", st(sp ? sp.status : t.status))}${chip("Model", mdl(sp ? sp.model : t.model))}
         ${!sp ? chip("Session", t.session_id ? `<a href="#" data-session="${esc(t.session_id)}">${esc(t.session_id)}</a>` : "") + chip("User", t.user_id ? `<a href="#" data-user="${esc(t.user_id)}">${esc(t.user_id)}</a>` : "") : ""}
         ${chip("Prompt", t.prompt_name ? `${esc(t.prompt_name)} v${esc(t.prompt_version || "–")}` : "")}${chip("Tokens", sp ? `${sp.tokens_in || 0}/${sp.tokens_out || 0}` : `${t.tokens_in}/${t.tokens_out}`)}${chip("Cost", usd(sp ? sp.cost : t.cost))}${!sp && t.redactions ? chip("Masked", t.redactions) : ""}</div>
-      <div class="row tabs2" role="tablist">${[["preview", "Preview"], ["checks", `Checks${failed ? ` (${failed} failed)` : ""}`], ["scores", `Scores (${d.scores.length})`], ["json", "JSON"]].map(([k, l]) => `<button type="button" role="tab" class="tab ${TV.tab === k ? "on" : ""}" data-tab="${k}" aria-selected="${TV.tab === k}">${l}</button>`).join("")}
+      <div class="row tabs2" role="tablist">${[["preview", "Preview"], ["checks", `Checks${failed ? ` (${failed} failed)` : ""}`], ["scores", `Scores (${d.scores.length})`], ["comments", `Comments (${(d.comments || []).length})`], ["json", "JSON"]].map(([k, l]) => `<button type="button" role="tab" class="tab ${TV.tab === k ? "on" : ""}" data-tab="${k}" aria-selected="${TV.tab === k}">${l}</button>`).join("")}
         <span class="flex1"></span>${TV.tab === "preview" ? `<span class="seg mini"><button type="button" class="${TV.fmt === "pretty" ? "on" : ""}" data-fmt="pretty">Formatted</button><button type="button" class="${TV.fmt === "json" ? "on" : ""}" data-fmt="json">JSON</button></span>` : ""}</div>
       <div id="tv-body"></div></section></div>`;
   renderTVBody(sp);
@@ -436,7 +437,7 @@ function renderTVBody(sp) {
         <p class="small">${esc(META.metrics[c.metric] || c.metric)} was ${fmt(c.cause.window_value, 3)} for this group vs ${fmt(c.cause.others_value, 3)} for everything else; ${pct(c.cause.share * 100, 0)} of traffic. Confidence ${pct(c.cause.confidence * 100, 0)}.</p>
         ${c.incident ? `<p class="small">Incident: ${esc(c.incident.title)} ${st(c.incident.status)} · <a href="#/approvals">review the proposed fix →</a></p>` : ""}</div>`).join("")}`;
   } else if (TV.tab === "scores") {
-    el.innerHTML = `${d.scores.map(s => `<div class="find ${s.value >= 0.5 ? "pass" : "fail"}"><b>${esc(s.name)}</b> ${fmt(s.value, 2)} ${badge(s.source === "human" ? "person" : "your app", "b-mute")} <span class="small muted">${esc(s.created_by)} · ${esc(when(s.created_at))}</span>${s.comment ? `<div class="small">${esc(s.comment)}</div>` : ""}</div>`).join("") || '<p class="muted small">No scores yet.</p>'}
+    el.innerHTML = `${d.scores.map(s => `<div class="find ${s.value >= 0.5 ? "pass" : "fail"}"><b>${esc(s.name)}</b> ${fmt(s.value, 2)} ${badge({ human: "person", eval: "evaluator" }[s.source] || "your app", "b-mute")} <span class="small muted">${esc(s.created_by)} · ${esc(when(s.created_at))}</span>${s.comment ? `<div class="small">${esc(s.comment)}</div>` : ""}</div>`).join("") || '<p class="muted small">No scores yet.</p>'}
       <div class="card tight mt"><h3>Annotate</h3><div class="row"><select id="sc-name" aria-label="Score name"><option>human_review</option><option>correctness</option><option>helpfulness</option><option>tone</option></select>
         <button type="button" class="btn good" data-sv="1">👍 Good</button><button type="button" class="btn danger" data-sv="0">👎 Bad</button>
         <input id="sc-val" type="number" step="any" min="0" max="1" placeholder="or 0–1" style="width:90px" aria-label="Score value"></div>
@@ -447,6 +448,13 @@ function renderTVBody(sp) {
         toast(r.reviewed ? "Saved, and marked reviewed" : "Score saved", "ok"); refreshStatus(); traceDrawer(t.id); } catch (e) { toast(e.message, "bad"); } };
     $$("[data-sv]").forEach(b => b.onclick = () => save(b.dataset.sv));
     $("#sc-save").onclick = () => save($("#sc-val").value);
+  } else if (TV.tab === "comments") {
+    const cs = d.comments || [];
+    el.innerHTML = `${cs.map(x => `<div class="cmt"><div class="small"><b>${esc(x.created_by)}</b> <span class="muted">${esc(when(x.created_at))}</span></div><div>${esc(x.text)}</div></div>`).join("") || '<p class="muted small mt">No comments yet. Leave a note for your team: what went wrong, who is looking at it.</p>'}
+      <textarea id="cm-text" class="mt" placeholder="Add a comment… (personal data is masked before it is stored)" aria-label="Comment"></textarea>
+      <button type="button" class="btn primary mt" id="cm-save">Comment</button>`;
+    $("#cm-save").onclick = async () => { const by = needName(); if (!by) return;
+      try { await api("/api/comments", { body: { project: P(), trace_id: t.id, text: $("#cm-text").value, by } }); toast("Comment added", "ok"); traceDrawer(t.id); } catch (e) { toast(e.message, "bad"); } };
   } else {
     el.innerHTML = `<pre class="txt tall">${esc(JSON.stringify(sp || { ...t, spans: d.spans.length, scores: d.scores }, null, 2))}</pre>`;
   }
@@ -997,6 +1005,244 @@ V.result = async () => {
   $("#ba-note").textContent = `"After" is measured on ${r.answers} new sample answers, generated just now with prompt v${r.prompt_versions.join(", v")}. The target is ${r.threshold_text}.`;
 };
 
+/* ------------------------------------------------------------------ Dashboards */
+const PAL = ["#6574e8", "#2fbf9b", "#e8a33a", "#e5636a", "#5aa9e6", "#a78bfa", "#8a919c", "#d17bd4"];
+const unitFmt = (v, u) => v === null || v === undefined ? "–" : u === "ms" ? ms(v) : u === "usd" ? usd(v) : u === "%" ? pct(v) : Number.isInteger(v) ? v.toLocaleString() : fmt(v, 2);
+const axisFmt = (v, u) => u ? unitFmt(Math.round(v * 100) / 100, u) : v >= 10 ? Math.round(v).toLocaleString() : fmt(v, 2);
+const HOURS = [[1, "1 h"], [6, "6 h"], [24, "24 h"], [72, "3 days"], [168, "7 days"]];
+const CHART_LABEL = { line: "Line over time", bars: "Bars over time", hbar: "Horizontal bars", number: "Single number", table: "Table" };
+let DM = null;   // dashboard meta (metrics, aggs, groups)
+
+function stackedBars(r) {
+  const W = 760, H = 200, L = 52, R = 12, T = 10, B = 24, n = r.buckets.length;
+  const tot = r.buckets.map((_, i) => r.series.reduce((a, s) => a + (s.values[i] || 0), 0));
+  const ymax = Math.max(...tot, 0) * 1.1 || 1, bw = Math.max(2, (W - L - R) / n - 2);
+  const x = i => L + i * (W - L - R) / n, y = v => T + (H - T - B) * (1 - v / ymax);
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">`;
+  for (let k = 0; k <= 4; k++) { const v = k * ymax / 4; s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${esc(axisFmt(v, r.unit))}</text>`; }
+  r.buckets.forEach((ts, i) => { let acc = 0; r.series.forEach((se, j) => { const v = se.values[i] || 0; if (!v) return;
+    s += `<rect x="${x(i) + 1}" y="${y(acc + v)}" width="${bw}" height="${y(acc) - y(acc + v)}" fill="${PAL[j % PAL.length]}" opacity=".85"><title>${esc(se.name)} · ${esc(when(ts))}: ${esc(unitFmt(v, r.unit))}</title></rect>`; acc += v; }); });
+  [0, Math.floor(n / 2), n - 1].forEach((i, k) => s += `<text x="${x(i) + bw / 2}" y="${H - 6}" text-anchor="${["start", "middle", "end"][k]}">${esc(clock(r.buckets[i]))}</text>`);
+  return s + `</svg><div class="legend">${r.series.map((se, j) => `<span><i style="background:${PAL[j % PAL.length]}"></i>${esc(se.name)}</span>`).join("")}</div>`;
+}
+function widgetBody(r) {
+  if (r.kind === "series") {
+    if (!r.series.length) return '<div class="empty small">No matching traces in this time range.</div>';
+    if (r.chart === "bars") return stackedBars(r);
+    const pts = r.buckets.map((ts, i) => Object.fromEntries([["ts", ts], ...r.series.map((s, j) => [`s${j}`, s.values[i]])]));
+    return lineChart(pts, r.series.map((s, j) => ({ key: `s${j}`, name: s.name, color: PAL[j % PAL.length] })), { fmtY: v => axisFmt(v, r.unit) });
+  }
+  if (!r.n) return '<div class="empty small">No matching traces in this time range.</div>';
+  if (r.chart === "number") return `<div class="bignum">${esc(unitFmt(r.total, r.unit))}</div><div class="small muted">${r.metric_label} · ${esc(DM ? DM.aggs[r.agg] : r.agg)} over ${r.n.toLocaleString()} trace${r.n === 1 ? "" : "s"}</div>`;
+  if (r.chart === "table") return `<div class="tbl-wrap"><table><thead><tr><th>Group</th><th class="num">${esc(r.metric_label)}</th><th class="num">Traces</th></tr></thead><tbody>${r.rows.slice(0, 12).map(x =>
+    `<tr><td class="${x.group.startsWith("user-") ? "" : ""}">${x.group.startsWith("user-") ? `<a href="#" data-user="${esc(x.group)}">${esc(x.group)}</a>` : esc(x.group)}</td><td class="num">${esc(unitFmt(x.value, r.unit))}</td><td class="num">${x.n}</td></tr>`).join("")}</tbody></table></div>`;
+  const max = Math.max(...r.rows.map(x => Math.abs(x.value || 0)), 0) || 1;
+  return `<div class="hbars">${r.rows.slice(0, 10).map((x, j) => `<div class="hb"><span class="hb-l" title="${esc(x.group)}">${esc(x.group)}</span><span class="hb-t"><i style="width:${Math.max(1, 100 * Math.abs(x.value || 0) / max)}%;background:${PAL[j % PAL.length]}"></i></span><span class="hb-v">${esc(unitFmt(x.value, r.unit))}</span></div>`).join("")}</div>`;
+}
+const widgetSub = w => [DM && (DM.metrics.find(m => m.id === w.metric) || {}).label || w.metric, DM ? DM.aggs[w.agg] : w.agg,
+  w.group_by !== "none" ? `by ${w.group_by.replace("_", " ")}` : "", `last ${(HOURS.find(h => h[0] === Number(w.hours)) || [0, `${w.hours} h`])[1]}`].filter(Boolean).join(" · ");
+
+V.dashboards = async (q) => {
+  const [list, meta] = await Promise.all([api(`/api/dashboards?project=${P()}`), api(`/api/dashboards/meta?project=${P()}`)]);
+  DM = meta;
+  const id = q.get("id") || store.get(`dash:${P()}`, list[0].id);
+  let d = list.find(x => x.id === id) || list[0], editing = q.get("edit") === "1", draft = JSON.parse(JSON.stringify(d));
+  const draw = () => {
+    view().innerHTML = `<div class="row" style="align-items:flex-end"><div><h1>Dashboards</h1><p class="sub" style="margin-bottom:0">Build charts from any metric, split by route, model, prompt version or user, over any search from Tracing.</p></div><span class="flex1"></span>
+      <select id="dsel2" aria-label="Dashboard">${list.map(x => `<option value="${esc(x.id)}" ${x.id === d.id ? "selected" : ""}>${esc(x.name)}${x.template ? " (template)" : ""}</option>`).join("")}</select>
+      ${editing ? `<button class="btn" id="dcancel">Cancel</button><button class="btn primary" id="dsave">Save dashboard</button>`
+        : `<button class="btn" id="dnew">New dashboard</button>${d.template ? "" : '<button class="btn danger" id="ddel">Delete</button>'}<button class="btn primary" id="dedit">${d.template ? "Customise" : "Edit"}</button>`}</div>
+    ${editing ? `<div class="card mt"><div class="row"><label class="fld" style="flex:1">Dashboard name<input id="dname" value="${esc(d.template ? "My dashboard" : draft.name)}" maxlength="80"></label>
+      <label class="fld" style="flex:2">Description<input id="ddesc" value="${esc(d.template ? "" : draft.description || "")}" maxlength="300" placeholder="What this dashboard is for"></label></div></div>` :
+      d.description ? `<p class="small muted mt">${esc(d.description)}</p>` : ""}
+    <div class="dgrid mt" id="dgrid">${draft.widgets.map((w, i) => `<div class="card dw ${w.chart === "number" ? "dw-num" : ""}" data-w="${i}">
+      <div class="row dw-h"><div style="min-width:0"><h2 style="margin:0">${esc(w.title || "Untitled chart")}</h2><div class="small muted">${esc(widgetSub(w))}${w.query ? ` · <a href="#/traces?query=${encodeURIComponent(w.query)}&hours=${w.hours}" class="mono">${esc(w.query)}</a>` : ""}</div></div><span class="flex1"></span>
+      ${editing ? `<button class="icon-btn" data-up="${i}" aria-label="Move up" ${i ? "" : "disabled"}>↑</button><button class="icon-btn" data-down="${i}" aria-label="Move down" ${i < draft.widgets.length - 1 ? "" : "disabled"}>↓</button><button class="icon-btn" data-edit="${i}" aria-label="Edit chart">✎</button><button class="icon-btn" data-rm="${i}" aria-label="Remove chart">✕</button>` : ""}</div>
+      <div class="dw-b" id="wb${i}"><p class="small muted">Loading…</p></div></div>`).join("")}
+      ${editing ? `<button type="button" class="card dw dw-add" id="wadd">+ Add chart</button>` : ""}</div>
+    ${!draft.widgets.length && !editing ? '<div class="card empty mt">This dashboard has no charts. Click Edit to add some.</div>' : ""}`;
+    draft.widgets.forEach((w, i) => api("/api/dashboards/query", { body: { project: P(), widget: w } })
+      .then(r => { const b = $(`#wb${i}`); if (b) b.innerHTML = widgetBody(r); })
+      .catch(e => { const b = $(`#wb${i}`); if (b) b.innerHTML = `<p class="small bad-t">${esc(e.message)}</p>`; }));
+    $("#dsel2").onchange = e => { store.set(`dash:${P()}`, e.target.value); location.hash = `#/dashboards?id=${encodeURIComponent(e.target.value)}`; };
+    if (!editing) {
+      $("#dedit").onclick = () => { editing = true; draw(); };
+      $("#dnew").onclick = () => { d = { id: null, name: "New dashboard", description: "", widgets: [] }; draft = { ...d, widgets: [] }; editing = true; draw(); };
+      if ($("#ddel")) $("#ddel").onclick = async () => { const by = needName(); if (!by || !confirm(`Delete the dashboard "${d.name}"?`)) return;
+        await api(`/api/dashboards/${d.id}/delete`, { body: { project: P(), by } }); store.set(`dash:${P()}`, ""); location.hash = "#/dashboards"; };
+      return;
+    }
+    $("#dcancel").onclick = () => { editing = false; draft = JSON.parse(JSON.stringify(d)); if (!d.widgets && !d.id) d = list[0]; draw(); };
+    $("#dsave").onclick = async () => { const by = needName(); if (!by) return;
+      try { const r = await api("/api/dashboards", { body: { project: P(), id: d.template ? null : d.id, name: $("#dname").value, description: $("#ddesc").value, widgets: draft.widgets, by } });
+        toast("Dashboard saved", "ok"); store.set(`dash:${P()}`, r.id); location.hash = `#/dashboards?id=${r.id}`; if (location.hash === `#/dashboards?id=${r.id}`) route(); } catch (e) { toast(e.message, "bad"); } };
+    $$("[data-rm]").forEach(b => b.onclick = () => { draft.widgets.splice(Number(b.dataset.rm), 1); draw(); });
+    $$("[data-up]").forEach(b => b.onclick = () => { const i = Number(b.dataset.up); [draft.widgets[i - 1], draft.widgets[i]] = [draft.widgets[i], draft.widgets[i - 1]]; draw(); });
+    $$("[data-down]").forEach(b => b.onclick = () => { const i = Number(b.dataset.down); [draft.widgets[i + 1], draft.widgets[i]] = [draft.widgets[i], draft.widgets[i + 1]]; draw(); });
+    $$("[data-edit]").forEach(b => b.onclick = () => widgetEditor(draft.widgets[Number(b.dataset.edit)], w => { draft.widgets[Number(b.dataset.edit)] = w; draw(); }));
+    $("#wadd").onclick = () => widgetEditor(null, w => { draft.widgets.push(w); draw(); });
+  };
+  draw();
+};
+
+function widgetEditor(w0, done) {
+  const w = { title: "", metric: "traces", agg: "count", group_by: "none", chart: "line", hours: 24, query: "", ...(w0 || {}) };
+  openDrawer(`<div class="dr-h"><h2 style="margin:0">${w0 ? "Edit chart" : "Add a chart"}</h2></div>
+    <div class="grid g2 mt"><label class="fld">Metric<select id="we-m">${DM.metrics.map(m => `<option value="${esc(m.id)}" ${m.id === w.metric ? "selected" : ""}>${esc(m.label)}</option>`).join("")}</select></label>
+    <label class="fld">Calculation<select id="we-a"></select></label>
+    <label class="fld">Split by<select id="we-g">${DM.groups.map(g => `<option value="${g}" ${g === w.group_by ? "selected" : ""}>${g === "none" ? "nothing (one line)" : g.replace("_", " ")}</option>`).join("")}</select></label>
+    <label class="fld">Chart<select id="we-c">${Object.entries(CHART_LABEL).map(([k, l]) => `<option value="${k}" ${k === w.chart ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="fld">Time range<select id="we-h">${HOURS.map(([h, l]) => `<option value="${h}" ${h === Number(w.hours) ? "selected" : ""}>last ${l}</option>`).join("")}</select></label>
+    <label class="fld">Title (optional)<input id="we-t" value="${esc(w.title)}" maxlength="80" placeholder="Automatic"></label></div>
+    <label class="fld mt">Only traces matching (same search as Tracing)<input id="we-q" class="mono" value="${esc(w.query)}" placeholder="e.g. name:rag_answer  latency:>2  -status:error"></label>
+    <div class="card mt"><div class="small muted" id="we-sub"></div><div id="we-prev"><p class="small muted">Preview…</p></div></div>
+    <div class="row mt"><button class="btn primary" id="we-ok">${w0 ? "Update chart" : "Add to dashboard"}</button><button class="btn" id="we-cancel">Cancel</button></div>`, true);
+  const read = () => ({ title: $("#we-t").value.trim(), metric: $("#we-m").value, agg: $("#we-a").value, group_by: $("#we-g").value, chart: $("#we-c").value, hours: Number($("#we-h").value), query: $("#we-q").value.trim() });
+  const aggs = reset => { const m = DM.metrics.find(x => x.id === $("#we-m").value); const cur = reset ? m.aggs[0] : $("#we-a").value || w.agg;
+    $("#we-a").innerHTML = m.aggs.map(a => `<option value="${a}" ${a === cur ? "selected" : ""}>${esc(DM.aggs[a])}</option>`).join(""); };
+  let t = null;
+  const preview = () => { clearTimeout(t); t = setTimeout(async () => { const x = read(); $("#we-sub").textContent = widgetSub(x);
+    try { $("#we-prev").innerHTML = widgetBody(await api("/api/dashboards/query", { body: { project: P(), widget: x } })); } catch (e) { $("#we-prev").innerHTML = `<p class="small bad-t">${esc(e.message)}</p>`; } }, 250); };
+  aggs(); preview();
+  $("#we-m").onchange = () => { aggs(true); preview(); };
+  ["#we-a", "#we-g", "#we-c", "#we-h"].forEach(s => $(s).onchange = preview);
+  $("#we-q").oninput = preview; $("#we-t").oninput = preview;
+  $("#we-cancel").onclick = closeDrawer;
+  $("#we-ok").onclick = async () => { const x = read();
+    try { await api("/api/dashboards/query", { body: { project: P(), widget: x } }); closeDrawer(); done(x); } catch (e) { toast(e.message, "bad"); } };
+}
+
+/* ------------------------------------------------------------------ Evaluators */
+const KIND_FIELDS = {
+  contains: [["words", "Words or phrases (comma separated)", "refund, sorry"], ["mode", "Pass when it has", ["any", "all"]], ["field", "Look in", ["output", "input"]]],
+  not_contains: [["words", "Words or phrases (comma separated)", "guarantee, free forever"], ["field", "Look in", ["output", "input"]]],
+  regex: [["pattern", "Pattern (regular expression)", "\\b\\d{3}-\\d{4}\\b"], ["should_match", "Pass when it", ["true:matches", "false:does not match"]], ["field", "Look in", ["output", "input"]]],
+  length: [["min", "Minimum characters", "0"], ["max", "Maximum characters", "600"]],
+  json: [["required_keys", "Required keys (comma separated, optional)", "category"]],
+  latency: [["max_ms", "Slowest allowed (ms)", "4000"]],
+  cost: [["max_usd", "Most expensive allowed (USD)", "0.002"]],
+};
+const ruleText = e => {
+  const c = e.config || {};
+  return { contains: `answer has ${c.mode === "all" ? "all of" : "any of"}: ${(c.words || []).join(", ")}`, not_contains: `answer avoids: ${(c.words || []).join(", ")}`,
+    regex: `${c.should_match ? "matches" : "does not match"} /${c.pattern}/`, length: `${c.min}–${c.max} characters`, json: `JSON object${(c.required_keys || []).length ? ` with ${c.required_keys.join(", ")}` : ""}`,
+    latency: `at most ${ms(c.max_ms)}`, cost: `at most ${usd(c.max_usd)}` }[e.kind] || e.kind;
+};
+V.evaluators = async () => {
+  const d = await api(`/api/evaluators?project=${P()}`);
+  const rate = r => r === null || r === undefined ? '<span class="muted">–</span>' : `<span class="${r < 80 ? "bad-t" : r < 95 ? "warn-t" : "ok-t"}">${pct(r)}</span>`;
+  view().innerHTML = `<h1>Evaluators</h1><p class="sub">Every new trace is checked automatically. Add your own rules for what a good answer means in your product; each one becomes a score you can search, chart and alert on. No LLM needed.</p>
+  <div class="card"><div class="row"><h2 style="margin:0">Your evaluators</h2><span class="flex1"></span><button class="btn primary" id="evnew">New evaluator</button></div>
+    <div class="tbl-wrap mt"><table><thead><tr><th>Name</th><th>Rule</th><th>Runs on</th><th class="num">Pass rate</th><th class="num">Traces scored</th><th>On</th><th></th></tr></thead><tbody>
+    ${d.custom.map(e => `<tr><td><b>${esc(e.name)}</b>${e.description ? `<div class="small muted">${esc(e.description)}</div>` : ""}</td><td class="small">${esc(ruleText(e))}</td>
+      <td class="small mono">${esc(e.query || "every trace")}</td><td class="num">${rate(e.pass_rate)}</td><td class="num">${e.scored.toLocaleString()}</td>
+      <td><input type="checkbox" data-evon="${esc(e.id)}" ${e.enabled ? "checked" : ""} aria-label="Run ${esc(e.name)} on new traces"></td>
+      <td class="nowrap"><a class="btn sm" href="#/traces?query=${encodeURIComponent(`scores.${e.name}:<1`)}&hours=0">Failures</a> <button class="btn sm" data-evrun="${esc(e.id)}">Re-run 24 h</button> <button class="btn sm danger" data-evdel="${esc(e.id)}" data-n="${esc(e.name)}">Delete</button></td></tr>`).join("")
+      || '<tr><td colspan="7" class="empty">No evaluators yet. Click New evaluator.</td></tr>'}</tbody></table></div></div>
+  <div class="card mt"><h2>Built-in checks</h2><p class="small muted">Run on every trace. Pass rate over the last 24 hours.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>Check</th><th>What it does</th><th class="num">Checked</th><th class="num">Pass rate</th><th></th></tr></thead><tbody>
+    ${d.builtin.map(b => `<tr><td><b>${esc(b.name)}</b>${b.security ? ` ${badge("security", "b-vio")}` : ""}</td><td class="small">${esc(b.description)}</td><td class="num">${b.checked.toLocaleString()}</td><td class="num">${rate(b.pass_rate)}</td>
+      <td><a class="btn sm" href="#/traces?query=${encodeURIComponent(`failed:${b.name}`)}&hours=24">Failures</a></td></tr>`).join("")}</tbody></table></div></div>`;
+  $("#evnew").onclick = () => evaluatorEditor(d.kinds);
+  $$("[data-evon]").forEach(c => c.onchange = async () => { const by = needName(); if (!by) { c.checked = !c.checked; return; }
+    await api(`/api/evaluators/${c.dataset.evon}/toggle`, { body: { project: P(), enabled: c.checked, by } }); toast(c.checked ? "Runs on new traces again" : "Paused", "ok"); });
+  $$("[data-evrun]").forEach(b => b.onclick = async () => { const by = needName(); if (!by) return; b.disabled = true;
+    try { const r = await api(`/api/evaluators/${b.dataset.evrun}/run`, { body: { project: P(), hours: 24, by } }); toast(`Scored ${r.evaluated} traces: ${r.passed} passed`, "ok"); V.evaluators(); } catch (e) { toast(e.message, "bad"); b.disabled = false; } });
+  $$("[data-evdel]").forEach(b => b.onclick = async () => { const by = needName(); if (!by || !confirm(`Delete ${b.dataset.n}? Its scores stay on the traces.`)) return;
+    await api(`/api/evaluators/${b.dataset.evdel}/delete`, { body: { project: P(), by } }); toast("Deleted", "ok"); V.evaluators(); });
+};
+function evaluatorEditor(kinds) {
+  openDrawer(`<div class="dr-h"><h2 style="margin:0">New evaluator</h2></div>
+    <p class="small muted">Describe what a good trace looks like. Test it on recent traffic first, then create it: it scores the last 24 hours and every new trace that matches.</p>
+    <div class="grid g2"><label class="fld">Name (becomes the score name)<input id="ev-n" placeholder="no_refund_promises" maxlength="64"></label>
+    <label class="fld">Rule<select id="ev-k">${Object.entries(kinds).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label></div>
+    <div class="grid g2 mt" id="ev-cfg"></div>
+    <label class="fld mt">Runs on traces matching (empty = every trace)<input id="ev-q" class="mono" placeholder="e.g. name:rag_answer"></label>
+    <label class="fld mt">Description (optional)<input id="ev-d" maxlength="300" placeholder="Why this matters"></label>
+    <div class="row mt"><button class="btn" id="ev-test">Test on 20 recent traces</button><button class="btn primary" id="ev-save">Create evaluator</button></div>
+    <div id="ev-res" class="mt"></div>`, true);
+  const cfgUI = () => { $("#ev-cfg").innerHTML = KIND_FIELDS[$("#ev-k").value].map(([k, l, ph]) => Array.isArray(ph)
+      ? `<label class="fld">${l}<select data-cfg="${k}">${ph.map(o => { const [v, t] = o.split(":"); return `<option value="${v}">${esc(t || v)}</option>`; }).join("")}</select></label>`
+      : `<label class="fld">${l}<input data-cfg="${k}" placeholder="${esc(ph)}" ${["min", "max", "max_ms", "max_usd"].includes(k) ? 'inputmode="decimal"' : ""}></label>`).join(""); };
+  const body = () => { const config = {}; $$("[data-cfg]").forEach(i => { let v = i.value.trim(); if (v === "") return; if (i.dataset.cfg === "should_match") v = v === "true"; config[i.dataset.cfg] = v; });
+    return { project: P(), name: $("#ev-n").value.trim(), kind: $("#ev-k").value, config, query: $("#ev-q").value.trim(), description: $("#ev-d").value.trim(), by: me() }; };
+  cfgUI(); $("#ev-k").onchange = cfgUI;
+  $("#ev-test").onclick = async () => {
+    try { const r = await api("/api/evaluators/test", { body: { ...body(), name: body().name || "test" } });
+      $("#ev-res").innerHTML = !r.tested ? '<div class="find warn">No recent traces match this search.</div>' : `<div class="find ${r.pass_rate >= 80 ? "pass" : "fail"}"><b>${r.passed} of ${r.tested} passed (${pct(r.pass_rate)})</b> <span class="small muted">Nothing was saved.</span></div>
+        <div class="tbl-wrap"><table><thead><tr><th></th><th>Why</th><th>Question</th><th>Answer</th></tr></thead><tbody>${r.results.map(x => `<tr class="click" data-trace="${esc(x.trace_id)}"><td>${badge(x.value ? "pass" : "fail", x.value ? "b-ok" : "b-bad")}</td><td class="small">${esc(x.why)}</td><td class="small">${esc(x.input)}</td><td class="small muted">${esc(x.output)}</td></tr>`).join("")}</tbody></table></div>`;
+    } catch (e) { $("#ev-res").innerHTML = `<div class="find fail">${esc(e.message)}</div>`; } };
+  $("#ev-save").onclick = async () => { const by = needName(); if (!by) return;
+    try { const r = await api("/api/evaluators", { body: { ...body(), by } }); closeDrawer(); toast(`Created. Scored ${r.backfill.evaluated} traces from the last 24 h`, "ok"); V.evaluators(); } catch (e) { toast(e.message, "bad"); } };
+}
+
+/* ------------------------------------------------------------------ Prompt playground */
+const LAB = { panels: null, values: {}, info: null, prompts: [] };
+const labVars = () => [...new Set(LAB.panels.flatMap(p => [...p.template.matchAll(/(?<!\{)\{([A-Za-z_][A-Za-z0-9_]{0,40})\}(?!\})/g)].map(m => m[1])))];
+V.lab = async () => {
+  if (!LAB.info) LAB.info = await api("/api/lab");
+  LAB.prompts = await api(`/api/prompts?project=${P()}`);
+  if (!LAB.panels) {
+    const rag = LAB.prompts.find(p => p.name === "rag_answer");
+    const pick = v => { const x = rag && rag.versions.find(r => r.version === v); return x ? { name: "rag_answer", version: v } : null; };
+    LAB.panels = [pick(2), pick(3)].filter(Boolean).map(x => ({ ...x, template: "", model: "smart-model", out: null }));
+    if (!LAB.panels.length) LAB.panels = [{ name: "", version: null, template: "You are a support assistant. Answer ONLY from the context.\nContext: {context}\nQuestion: {input}\nAnswer:", model: "smart-model", out: null }];
+    for (const p of LAB.panels) if (p.version) { const r = await api(`/api/prompts/${p.name}/${p.version}?project=${P()}`); p.template = r.template; p.model = LAB.info.models.some(m => m.id === r.model) ? r.model : "smart-model"; }
+    LAB.values = { input: "How do I reset my password?" };
+  }
+  drawLab();
+};
+function drawLab() {
+  const vars = labVars();
+  const opts = LAB.prompts.flatMap(p => p.versions.map(v => `<option value="${esc(p.name)}|${v.version}">${esc(p.name)} v${v.version}${Object.entries(p.labels).filter(([, l]) => l.version === v.version).map(([k]) => ` (${k})`).join("")}</option>`)).join("");
+  view().innerHTML = `<div class="row" style="align-items:flex-end"><div><h1>Prompt playground</h1><p class="sub" style="margin-bottom:0">Edit a prompt, run it on a question, and compare versions side by side. Every run is a real trace, checked by the same evaluators as production.</p></div><span class="flex1"></span>
+    <button class="btn" id="lab-add" ${LAB.panels.length >= 3 ? "disabled" : ""}>+ Compare another version</button><button class="btn primary" id="lab-run">Run all <kbd>Ctrl ↵</kbd></button></div>
+  ${LAB.info.note ? `<p class="small muted mt">${esc(LAB.info.note)}</p>` : `<p class="small ok-t mt">Live model: ${esc(LAB.info.live_model)}</p>`}
+  <div class="card mt"><h2>Variables</h2><div class="grid g2">${vars.map(v => `<label class="fld">{${esc(v)}}${v === "context" ? ' <span class="muted">(leave empty to fill it from the help-center search)</span>' : ""}
+    <textarea data-var="${esc(v)}" rows="${v === "context" ? 3 : 2}" placeholder="${v === "context" ? "Filled automatically from the question" : ""}">${esc(LAB.values[v] || "")}</textarea></label>`).join("") || '<p class="small muted">This prompt has no {variables}.</p>'}</div>
+    ${vars.includes("input") ? `<div class="row mt">${LAB.info.examples.map(e => `<button type="button" class="chipbtn" data-ex="${esc(e.input)}">${esc(e.input)}</button>`).join("")}</div>` : ""}</div>
+  <div class="labgrid mt" style="grid-template-columns:repeat(${LAB.panels.length}, minmax(0, 1fr))">${LAB.panels.map((p, i) => `<div class="card lab-p">
+    <div class="row"><b class="lab-tag">${"ABC"[i]}</b><select data-load="${i}" aria-label="Load a saved prompt" style="flex:1;min-width:0"><option value="">Load a saved prompt…</option>${opts}</select>
+      <select data-model="${i}" aria-label="Model">${LAB.info.models.map(m => `<option value="${m.id}" ${m.id === p.model ? "selected" : ""}>${esc(m.label)}</option>`).join("")}</select>
+      ${LAB.panels.length > 1 ? `<button class="icon-btn" data-close="${i}" aria-label="Remove">✕</button>` : ""}</div>
+    <div class="small muted mt">${p.name ? `Based on ${esc(p.name)} v${esc(p.version)}${p.edited ? " · edited" : ""}` : "New prompt"}</div>
+    <textarea class="mono lab-t" data-tpl="${i}" spellcheck="false" aria-label="Prompt ${"ABC"[i]}">${esc(p.template)}</textarea>
+    <div class="lab-out" id="lo${i}">${p.out ? labOut(p.out) : '<p class="small muted">Run to see the answer, the checks and the cost.</p>'}</div>
+    <div class="row mt"><input data-pname="${i}" value="${esc(p.name || "")}" placeholder="prompt name" style="flex:1;min-width:0" aria-label="Prompt name"><button class="btn sm" data-save="${i}">Save as new version</button></div></div>`).join("")}</div>`;
+  $$("[data-var]").forEach(t => t.oninput = () => { LAB.values[t.dataset.var] = t.value; });
+  $$("[data-ex]").forEach(b => b.onclick = () => { LAB.values.input = b.dataset.ex; LAB.values.context = ""; drawLab(); runLab(); });
+  $$("[data-tpl]").forEach(t => { t.oninput = () => { const p = LAB.panels[t.dataset.tpl]; p.template = t.value; p.edited = true; }; t.onchange = () => { if (labVars().join() !== vars.join()) drawLab(); }; });
+  $$("[data-model]").forEach(s => s.onchange = () => { LAB.panels[s.dataset.model].model = s.value; });
+  $$("[data-load]").forEach(s => s.onchange = async () => { if (!s.value) return; const [n, v] = s.value.split("|"); const r = await api(`/api/prompts/${n}/${v}?project=${P()}`);
+    Object.assign(LAB.panels[s.dataset.load], { name: n, version: Number(v), template: r.template, edited: false, out: null, model: LAB.info.models.some(m => m.id === r.model) ? r.model : "smart-model" }); drawLab(); });
+  $$("[data-close]").forEach(b => b.onclick = () => { LAB.panels.splice(Number(b.dataset.close), 1); drawLab(); });
+  $$("[data-save]").forEach(b => b.onclick = async () => { const p = LAB.panels[b.dataset.save], by = needName(); if (!by) return; const name = $(`[data-pname="${b.dataset.save}"]`).value.trim();
+    try { const r = await api("/api/prompts", { body: { project: P(), name, template: p.template, model: p.model, note: "from the prompt playground", by } });
+      Object.assign(p, { name, version: r.version, edited: false }); LAB.prompts = await api(`/api/prompts?project=${P()}`); toast(`Saved ${name} v${r.version}. Run an experiment on Datasets & Experiments before promoting it.`, "ok"); drawLab(); } catch (e) { toast(e.message, "bad"); } });
+  $("#lab-add").onclick = () => { const last = LAB.panels[LAB.panels.length - 1]; LAB.panels.push({ ...last, out: null }); drawLab(); };
+  $("#lab-run").onclick = runLab;
+}
+function labOut(o) {
+  if (o.error) return `<div class="find fail">${esc(o.error)}</div>`;
+  const failed = o.checks.filter(c => !c.passed && !c.security), custom = o.custom || [];
+  return `<div class="lab-ans">${esc(o.answer)}</div>
+    <div class="row small mt"><span>${ms(o.latency_ms)}</span><span>${(o.tokens_in || 0) + (o.tokens_out || 0)} tokens</span><span>${usd(o.cost)}</span><span class="muted">${esc(o.model)}${o.live_model ? "" : " · sample"}</span><span class="flex1"></span><a href="#" data-trace="${esc(o.trace_id)}">Open trace →</a></div>
+    <div class="row mt" style="gap:6px">${failed.length ? failed.map(c => badge(`✕ ${c.label}`, "b-bad")).join("") : badge("✓ all checks passed", "b-ok")}
+      ${custom.map(s => badge(`${s.value >= 1 ? "✓" : "✕"} ${s.name}`, s.value >= 1 ? "b-ok" : "b-bad")).join("")}</div>
+    ${o.articles && o.articles.length ? `<div class="small muted mt">Context from: ${esc(o.articles.join(", "))}</div>` : ""}${o.note ? `<div class="small warn-t mt">${esc(o.note)}</div>` : ""}`;
+}
+async function runLab() {
+  const btn = $("#lab-run"); if (btn) btn.disabled = true;
+  await Promise.all(LAB.panels.map(async (p, i) => {
+    const el = $(`#lo${i}`); if (el) el.innerHTML = '<p class="small muted">Running…</p>';
+    try { p.out = await api("/api/lab/run", { body: { project: P(), template: p.template, values: LAB.values, model: p.model, prompt_name: p.name || null, base_version: p.version ? String(p.version) : null, label: `variant-${"abc"[i]}` } }); }
+    catch (e) { p.out = { error: e.message }; }
+    const el2 = $(`#lo${i}`); if (el2) el2.innerHTML = labOut(p.out);
+  }));
+  if ($("#lab-run")) $("#lab-run").disabled = false;
+  refreshStatus();
+}
+
 /* ------------------------------------------------------------------ router */
 async function route() {
   closeDrawer();
@@ -1015,6 +1261,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && location.hash.startsWith("#/lab")) { e.preventDefault(); runLab(); return; }
   if (e.key === "Escape") { if ($("#palette")) closePalette(); else closeDrawer(); return; }
   if (e.target.closest("input,select,textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
   const drawerOn = $("#drawer").classList.contains("on");
@@ -1066,7 +1313,7 @@ $("#theme").onclick = () => {
 };
 $("#operator").value = store.get("operator", "");
 $("#operator").oninput = e => store.set("operator", e.target.value.trim());
-$("#project").onchange = async e => { store.set("project", e.target.value); await refreshStatus(); route(); };
+$("#project").onchange = async e => { store.set("project", e.target.value); LAB.panels = null; await refreshStatus(); route(); };
 window.addEventListener("hashchange", route);
 async function demoBanner() {
   let d; try { d = await api("/api/demo"); } catch { return; }

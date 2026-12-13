@@ -52,7 +52,7 @@ def test_filter_panel_counts_and_histogram(client):
     f = client.get(f"/api/traces/facets?project={PID}&names=chat").json()
     names = {x["value"] for x in f["name"]}
     assert {"chat", "rag_answer"} <= names, "a group's own counts ignore its own selection"
-    assert {x["value"] for x in f["model"]} <= {"fast-model", "smart-model"}
+    assert {x["value"] for x in f["model"]} <= {"fast-model", "smart-model", "–"}   # – = traces sent without a model
     assert total(client, names="chat,classify") == total(client, names="chat") + total(client, names="classify")
     h = client.get(f"/api/traces/histogram?project={PID}").json()
     assert sum(b["n"] for b in h["buckets"]) == total(client) and len(h["buckets"]) <= 61
@@ -88,7 +88,7 @@ def test_scores_from_people_and_apps_and_the_review_queue(client):
     r = client.post("/api/scores", json={"project": PID, "trace_id": tid, "value": 0, "comment": "wrong, write to me at x@y.com", "by": "alice"})
     assert r.status_code == 200 and r.json()["reviewed"]
     assert client.get(f"/api/review?project={PID}").json()["pending"] == q["pending"] - 1
-    s = client.get(f"/api/traces/{tid}").json()["scores"][0]
+    s = next(x for x in client.get(f"/api/traces/{tid}").json()["scores"] if x["source"] == "human")
     assert s["comment"] == "wrong, write to me at [EMAIL]" and s["source"] == "human"
     assert client.post("/api/scores", json={"project": PID, "trace_id": "nope", "value": 1, "by": "a"}).status_code == 404
     assert client.post("/api/scores", json={"project": PID, "trace_id": tid, "value": 1, "by": ""}).status_code == 400

@@ -398,3 +398,30 @@ html[data-theme="light"] .msg.me { border-color: rgba(44,109,176,.3); }
 html[data-theme="light"] .c-PASS { background: rgba(18,135,106,.35); }
 html[data-theme="light"] .hero h1 { letter-spacing: -.5px; }
 .theme-btn { font-size: 15px; line-height: 1; }
+
+/* ------------------------------------------------------------------ dashboards, evaluators, prompt playground, comments */
+.dr-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chipbtn { background: var(--panel2); border: 1px solid var(--line2); border-radius: 999px; padding: 4px 11px; font-size: 12.5px; cursor: pointer; }
+.chipbtn:hover { border-color: var(--muted); }
+.dgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.dw { min-height: 150px; display: flex; flex-direction: column; }
+.dw-h { flex-wrap: nowrap; gap: 6px; margin-bottom: 8px; }
+.dw-h .icon-btn { padding: 2px 7px; font-size: 12px; }
+.dw-b { flex: 1; }
+.dw-add { border-style: dashed; color: var(--muted); font-size: 15px; cursor: pointer; align-items: center; justify-content: center; }
+.dw-add:hover { color: var(--text); border-color: var(--muted); }
+.bignum { font-size: 40px; font-weight: 650; letter-spacing: -1px; margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
+.hbars { display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
+.hb { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 10px; align-items: center; font-size: 12.5px; }
+.hb-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hb-t { background: var(--panel2); border-radius: 3px; height: 14px; overflow: hidden; }
+.hb-t i { display: block; height: 100%; border-radius: 3px; opacity: .85; }
+.hb-v { font-variant-numeric: tabular-nums; min-width: 70px; text-align: right; }
+.cmt { border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; margin-top: 8px; background: var(--panel2); }
+.labgrid { display: grid; gap: 14px; align-items: start; }
+.lab-p .row { flex-wrap: nowrap; gap: 8px; }
+.lab-tag { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--text); color: var(--panel); font-size: 12px; flex: none; }
+.lab-t { min-height: 170px; margin-top: 8px; font-size: 12.5px; line-height: 1.5; }
+.lab-out { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; min-height: 60px; }
+.lab-ans { white-space: pre-wrap; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; font-size: 13.5px; }
+@media (max-width: 1000px) { .dgrid, .labgrid { grid-template-columns: 1fr !important; } }

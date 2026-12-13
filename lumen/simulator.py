@@ -197,7 +197,22 @@ def seed_demo(conn):
     evals.gate(conn, exp_ids[4], baseline_id=exp_ids[3], actor="seed")
     generate(conn, pid, 1440, seed=42, history=True)
     _seed_feedback(conn, pid)
+    _seed_evaluators(conn, pid)
     return pid
+
+
+def _seed_evaluators(conn, pid):
+    """Two team-written rules, scored on the last two days of traffic (and on every new trace from now on)."""
+    from . import custom_evals
+    for body in (
+        {"name": "no_unverified_promises", "kind": "not_contains", "query": "name:rag_answer",
+         "description": "Support answers must not promise things the help center doesn't offer.",
+         "config": {"words": ["guarantee", "concierge", "within five minutes", "complimentary"], "field": "output"}},
+        {"name": "classify_json", "kind": "json", "query": "name:classify",
+         "description": "The ticket classifier must return JSON with a category.",
+         "config": {"required_keys": ["category"]}},
+    ):
+        custom_evals.create(conn, pid, body, "seed", backfill_hours=48)
 
 
 POSITIVE = ["Thanks, that worked.", "Quick and clear.", "Exactly what I needed."]

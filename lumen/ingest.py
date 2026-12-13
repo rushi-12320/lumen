@@ -156,6 +156,7 @@ def normalize(t):
 def ingest_traces(conn, project_id, traces, actor="sdk", ts_default=None):
     pol, prices = get_policy(conn), pricing(conn)
     added, skipped, redactions = 0, 0, 0
+    new_ids = []
     with tx(conn):
         for t in traces:
             if not isinstance(t, dict):
@@ -217,8 +218,11 @@ def ingest_traces(conn, project_id, traces, actor="sdk", ts_default=None):
                              [(tid, project_id, k, v["score"], int(v["passed"]), v["detail"]) for k, v in res.items()])
             added += 1
             redactions += n_red
+            new_ids.append(tid)
         ledger.append(conn, "TRACES_INGESTED", actor, f"project:{project_id}",
                       {"added": added, "skipped": skipped, "pii_redacted": redactions})
+    from . import custom_evals                       # your own evaluators score the new traces
+    custom_evals.on_ingest(conn, project_id, new_ids)
     return {"added": added, "skipped_duplicates": skipped, "pii_redacted": redactions}
 
 
@@ -298,4 +302,6 @@ def reevaluate(conn, project_id, trace_id, name=None, input=None, output=None, l
         conn.execute("DELETE FROM evals WHERE trace_id=? AND project_id=?", (trace_id, project_id))
         conn.executemany("INSERT INTO evals VALUES(?,?,?,?,?,?)",
                          [(trace_id, project_id, k, v["score"], int(v["passed"]), v["detail"]) for k, v in res.items()])
+    from . import custom_evals
+    custom_evals.on_ingest(conn, project_id, [trace_id])
     return True

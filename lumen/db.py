@@ -77,6 +77,13 @@ CREATE TABLE IF NOT EXISTS review_queue(project_id TEXT, trace_id TEXT, reason T
   done_by TEXT, done_at TEXT, PRIMARY KEY(project_id, trace_id));
 CREATE INDEX IF NOT EXISTS ix_traces_session ON traces(project_id, session_id);
 CREATE INDEX IF NOT EXISTS ix_traces_user ON traces(project_id, user_id);
+CREATE TABLE IF NOT EXISTS dashboards(id TEXT PRIMARY KEY, project_id TEXT, name TEXT, description TEXT, widgets TEXT,
+  created_at TEXT, created_by TEXT, updated_at TEXT, updated_by TEXT);
+CREATE TABLE IF NOT EXISTS evaluator_defs(id TEXT PRIMARY KEY, project_id TEXT, name TEXT, kind TEXT, config TEXT, query TEXT,
+  description TEXT, enabled INTEGER, created_at TEXT, created_by TEXT, UNIQUE(project_id, name));
+CREATE TABLE IF NOT EXISTS comments(id TEXT PRIMARY KEY, project_id TEXT, trace_id TEXT, text TEXT, created_at TEXT, created_by TEXT);
+CREATE INDEX IF NOT EXISTS ix_comments_trace ON comments(project_id, trace_id);
+CREATE INDEX IF NOT EXISTS ix_scores_name ON scores(project_id, name);
 """
 
 
