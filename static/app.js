@@ -1093,7 +1093,7 @@ V.connect = async (q) => {
     <details class="mt" ${conns.length ? "" : "open"}><summary class="btn sm">+ Add a model connection</summary>
      <label class="fld mt">Provider<select id="cprov">${provOpts}</select></label>
      <label class="fld">Name<input id="cname" placeholder="e.g. My OpenAI" maxlength="60"></label>
-     <label class="fld" id="curlw" hidden>Endpoint URL ${tip("?", "The provider's API address, e.g. https://api.groq.com/openai/v1. Pasting the full request URL (…/chat/completions) or just the site (https://api.groq.com) also works: Lumen trims it to the right base.")}<input id="curl" placeholder="https://api.groq.com/openai/v1"></label>
+     <label class="fld" id="curlw" style="display:none"><span>Endpoint URL ${tip("?", "The provider's API address, e.g. https://api.groq.com/openai/v1. Pasting the full request URL (…/chat/completions) or just the site (https://api.groq.com) also works: Lumen trims it to the right base.")}</span><input id="curl" placeholder="https://api.groq.com/openai/v1"></label>
      <label class="fld">API key<input id="ckey" type="password" autocomplete="off" placeholder="sk-…"></label>
      <label class="fld">Model<input id="cmodel" list="cmodels" placeholder="model name"><datalist id="cmodels"></datalist></label>
      <button class="btn primary mt" id="cadd">Save connection</button>
@@ -1112,7 +1112,7 @@ V.connect = async (q) => {
     <label class="small"><input type="checkbox" id="rjudge" checked> Also let the model judge each answer (1–5) ${tip("?", "LLM-as-a-judge: the same model rates every answer for correctness against the question, context and expected answer. It doubles the number of calls.")}</label>
     <details class="mt"><summary class="small">Prompt and checks</summary>
      <label class="fld mt">System prompt<textarea id="rsys" rows="3">${esc(cx.default_system || "You are a helpful assistant. Answer the user's question clearly and briefly. When context is given, answer only from the context and say so if the answer is not in it.")}</textarea></label>
-     <label class="fld">Message template ${tip("?", "{{input}} is the question, {{context}} the context column, {{expected}} the expected answer. If the row has context and the template does not use it, it is added after the question.")}<textarea id="rtpl" rows="2">{{input}}</textarea></label>
+     <label class="fld"><span>Message template ${tip("?", "{{input}} is the question, {{context}} the context column, {{expected}} the expected answer. If the row has context and the template does not use it, it is added after the question.")}</span><textarea id="rtpl" rows="2">{{input}}</textarea></label>
      <label class="fld">At most this many questions<input id="rmax" type="number" min="1" value="${cx.hosted ? 25 : 100}"></label>
      <div class="small muted">Checks</div><div class="row">${off.map(e => `<label class="small"><input type="checkbox" data-rev="${e}" ${["not_empty", "answer_f1", "groundedness", "pii_leak", "refusal"].includes(e) ? "checked" : ""}> ${esc(e)}</label>`).join("")}</div>
     </details>
@@ -1122,8 +1122,19 @@ V.connect = async (q) => {
   <div class="card mt"><h2>Runs</h2><div class="tbl-wrap"><table><thead><tr><th>Run</th><th>Model</th><th>Status</th><th class="num">Answers</th><th class="num">Pass rate</th><th class="num">Judge</th><th></th></tr></thead><tbody id="rlist">${runRows(rs)}</tbody></table></div>
    <p class="small muted mt">Every answer is also a trace in Tracing (environment <code>evaluation</code>), and every run is an experiment you can compare on <a href="#/evals">Datasets &amp; Experiments</a>.</p></div>`;
   const prov = () => cx.providers.find(p => p.id === $("#cprov").value);
-  const syncProv = () => { const p = prov(); $("#curlw").hidden = p.id !== "openai_compatible"; $("#cmodels").innerHTML = p.models.map(m => `<option value="${esc(m)}">`).join(""); $("#cmodel").value = p.models[0] || ""; $("#ckey").placeholder = p.id === "anthropic" ? "sk-ant-…" : p.id === "openai" ? "sk-…" : "optional for a local server"; if (!$("#cname").value) $("#cname").placeholder = `e.g. My ${p.label.split(" ")[0]}`; };
+  const KEY_PREFIX = [["gsk_", "groq"], ["sk-or-", "openrouter"], ["sk-ant-", "anthropic"], ["AIza", "gemini"]];
+  const HOSTS = { "api.groq.com": "groq", "openrouter.ai": "openrouter", "generativelanguage.googleapis.com": "gemini", "api.anthropic.com": "anthropic", "api.openai.com": "openai" };
+  const MODEL_HINT = { openai: "e.g. gpt-4o-mini", anthropic: "e.g. claude-haiku-5-5", groq: "e.g. llama-3.1-8b-instant", openrouter: "e.g. a model id ending in :free", gemini: "a current Gemini Flash model name", openai_compatible: "the model name your endpoint serves" };
+  const syncProv = () => {
+    const p = prov(); $("#curlw").style.display = p.id === "openai_compatible" ? "" : "none";
+    $("#cmodels").innerHTML = p.models.map(m => `<option value="${esc(m)}">`).join(""); $("#cmodel").value = p.models[0] || ""; $("#cmodel").placeholder = MODEL_HINT[p.id] || "model name";
+    $("#ckey").placeholder = { anthropic: "sk-ant-…", openai: "sk-…", groq: "gsk_…", openrouter: "sk-or-…", gemini: "AIza…" }[p.id] || "optional for a local server";
+    $("#cname").placeholder = `e.g. My ${p.label.split(" (")[0]}`;
+  };
+  const switchTo = id => { if (id && $("#cprov").value !== id) { $("#cprov").value = id; syncProv(); toast(`Switched the provider to ${prov().label} to match`, "ok"); } };
   $("#cprov").onchange = syncProv; syncProv();
+  $("#ckey").oninput = () => { const k = $("#ckey").value.trim(), hit = KEY_PREFIX.find(([pre]) => k.startsWith(pre)); if (hit && ["openai", "openai_compatible"].includes($("#cprov").value)) switchTo(hit[1]); };
+  $("#curl").onchange = () => { try { switchTo(HOSTS[new URL($("#curl").value.trim()).hostname]); } catch { /* not a URL yet */ } };
   $("#cadd").onclick = async () => {
     const by = needName(); if (!by) return;
     try { await api("/api/connections", { body: { project: P(), provider: $("#cprov").value, name: $("#cname").value || prov().label.split(" ")[0], api_key: $("#ckey").value, default_model: $("#cmodel").value, base_url: $("#curl").value, by } });

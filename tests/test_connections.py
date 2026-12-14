@@ -122,6 +122,18 @@ def test_endpoint_url_is_normalized():
     assert n("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions") == "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
+def test_provider_mixup_is_corrected(client):
+    g = connections.guess_provider
+    assert g("openai", "gsk_abc", "https://api.groq.com/openai/v1/chat") == "groq"      # the exact form in the screenshot
+    assert g("openai", "gsk_abc", "") == "groq"
+    assert g("openai_compatible", "", "https://openrouter.ai/api/v1") == "openrouter"
+    assert g("openai", "sk-abc", "https://api.together.xyz/v1") == "openai_compatible"
+    assert g("openai", "sk-abc", "") == "openai" and g("anthropic", "sk-ant-x", "") == "anthropic"
+    r = client.post("/api/connections", json={"project": PID, "name": "Groq mixup", "provider": "openai", "api_key": "gsk_" + "x" * 40,
+                                              "default_model": "gpt-4o-mini", "base_url": "https://api.groq.com/openai/v1/chat", "by": "t"}).json()
+    assert r["provider"] == "groq" and r["base_url"] == "https://api.groq.com/openai/v1" and r["default_model"] == "llama-3.1-8b-instant"
+
+
 def test_saved_bad_url_still_works(client, fake):
     """A connection saved before the fix with '/chat' on the end must work without re-adding it."""
     cid = add_conn(client, name="Old URL", base_url=fake + "/v1").json()["id"]

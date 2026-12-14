@@ -31,9 +31,30 @@ PROVIDERS = {
     "openai": {"label": "OpenAI", "base_url": "https://api.openai.com/v1", "models": ["gpt-4o-mini", "gpt-4o"]},
     "anthropic": {"label": "Anthropic (Claude)", "base_url": "https://api.anthropic.com",
                   "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]},
-    "openai_compatible": {"label": "OpenAI-compatible endpoint (Groq, Together, OpenRouter, Mistral, vLLM, Ollama…)",
+    "groq": {"label": "Groq (free tier)", "base_url": "https://api.groq.com/openai/v1",
+             "models": ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]},
+    "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "models": []},
+    "gemini": {"label": "Google Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "models": []},
+    "openai_compatible": {"label": "Other OpenAI-compatible endpoint (Together, Mistral, vLLM, Ollama…)",
                           "base_url": "", "models": []},
 }
+PRESET_BY_HOST = {"api.groq.com": "groq", "openrouter.ai": "openrouter", "generativelanguage.googleapis.com": "gemini",
+                  "api.anthropic.com": "anthropic", "api.openai.com": "openai"}
+PRESET_BY_KEY = (("gsk_", "groq"), ("sk-or-", "openrouter"), ("sk-ant-", "anthropic"), ("AIza", "gemini"))
+
+
+def guess_provider(provider, api_key, base_url):
+    """Fix the common mix-up: a Groq/OpenRouter/Gemini key or URL saved under 'OpenAI' (or the reverse)."""
+    host = (urlparse(normalize_url(base_url)).hostname or "").lower() if (base_url or "").strip() else ""
+    by_host = PRESET_BY_HOST.get(host)
+    by_key = next((p for pre, p in PRESET_BY_KEY if (api_key or "").startswith(pre)), None)
+    if by_host and by_host != provider and provider in ("openai", "openai_compatible", *PRESET_BY_HOST.values()):
+        return by_host
+    if by_key and provider in ("openai", "openai_compatible") and not (host and not by_host):
+        return by_key
+    if host and not by_host and provider == "openai":
+        return "openai_compatible"
+    return provider
 ANTHROPIC_VERSION = "2023-06-01"
 TIMEOUT_S = 60
 MAX_CONNECTIONS = 20
@@ -164,6 +185,9 @@ def create(conn, project_id, name, provider, api_key, default_model, base_url, b
     name, api_key, default_model = (name or "").strip()[:60], (api_key or "").strip(), (default_model or "").strip()[:100]
     if provider not in PROVIDERS:
         raise ValueError("choose a provider")
+    chosen, provider = provider, guess_provider(provider, api_key, base_url)
+    if provider != chosen and default_model in PROVIDERS[chosen]["models"]:
+        default_model = ""            # e.g. gpt-4o-mini was left over from 'OpenAI'
     if not name:
         raise ValueError("give the connection a name")
     if provider != "openai_compatible" and not api_key:
@@ -173,7 +197,7 @@ def create(conn, project_id, name, provider, api_key, default_model, base_url, b
     if not default_model:
         default_model = (PROVIDERS[provider]["models"] or [""])[0]
     if not default_model:
-        raise ValueError("type the model name, e.g. llama-3.1-8b-instant")
+        raise ValueError(f"type the model name for {PROVIDERS[provider]['label']} (copy it from the provider's models page)")
     url = PROVIDERS[provider]["base_url"] if provider != "openai_compatible" else check_url((base_url or "").strip())
     if one(conn, "SELECT COUNT(*) n FROM llm_connections WHERE project_id=?", (project_id,))["n"] >= MAX_CONNECTIONS:
         raise ValueError(f"at most {MAX_CONNECTIONS} connections per project")
