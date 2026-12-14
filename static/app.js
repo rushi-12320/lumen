@@ -60,7 +60,7 @@ let META = null, OV = null, DEMO = null;
 /* ------------------------------------------------------------------ nav + status */
 const NAV = [
   ["Start", [["welcome", "Welcome & tour", "★", "", "demo"], ["playground", "Try it", "✦"]]],
-  ["Observe", [["", "Home", "◎"], ["dashboards", "Dashboards", "▦"], ["traces", "Tracing", "≡"], ["sessions", "Sessions", "☰"], ["users", "Users", "☺"], ["topics", "Topics", "◇"],
+  ["Observe", [["", "Home", "◎"], ["dashboards", "Dashboards", "▦"], ["traces", "Tracing", "≡"], ["observations", "Observations", "⋮"], ["sessions", "Sessions", "☰"], ["users", "Users", "☺"], ["topics", "Topics", "◇"],
     ["monitors", "Alerts & Incidents", "⚑", "inc"]]],
   ["Evaluate", [["review", "Human review", "✎", "rev"], ["scores", "Scores", "◆"], ["evaluators", "Evaluators", "✓"], ["evals", "Datasets & Experiments", "⊿"]]],
   ["Prompts", [["prompts", "Prompt management", "❏"], ["lab", "Prompt playground", "▷"]]],
@@ -268,9 +268,9 @@ V[""] = async () => {
 
 /* ------------------------------------------------------------------ Tracing explorer */
 const XS = { query: "", hours: 24, sel: {}, sort: "time", list: [], picked: new Set() };
-const FACET_LABEL = { name: "Name", model: "Model", status: "Status", version: "Prompt version" };
-const FACET_PARAM = { name: "names", model: "models", status: "statuses", version: "versions" };
-const QUERY_HELP = "Filters: latency:>2 (seconds) · model:smart-model · name:rag_answer · status:error · version:3 · user:… · session:… · " +
+const FACET_LABEL = { environment: "Environment", name: "Name", tag: "Tags", model: "Model", status: "Status", version: "Prompt version", release: "Release" };
+const FACET_PARAM = { environment: "environments", name: "names", tag: "tags", model: "models", status: "statuses", version: "versions", release: "releases" };
+const QUERY_HELP = "Filters: env:production · release:1.3.0 · tag:enterprise · latency:>2 (seconds) · model:smart-model · name:rag_answer · status:error · version:3 · user:… · session:… · " +
   "failed:groundedness (or failed:any) · feedback:down · scores.user_feedback:<0.5 · cost:>0.01 · tokens:>2000 · pii:true · injection:true · " +
   "reviewed:false · \"words in the question or answer\". Put - in front to exclude, e.g. -name:chat.";
 const PRESETS = [["Quality", "failed:any", "Answers that failed an automatic check"], ["Slow", "latency:>6", "Slower than 6 seconds"],
@@ -314,7 +314,7 @@ V.traces = async (q) => {
   <div class="xlay"><aside class="card facets" id="facets" aria-label="Filters"><div class="muted small">Loading filters…</div></aside>
     <div class="xmain"><div class="card" id="hist"></div>
       <div class="card mt"><div class="row xbulk"><span class="small muted" id="cnt"></span><span class="flex1"></span><span class="small muted" id="npick"></span>
-        <button type="button" class="btn sm" id="xreview" disabled>Send to review</button><button type="button" class="btn sm" id="tick">+20 live traces</button></div>
+        <button type="button" class="btn sm" id="xreview" disabled>Send to review</button>${exportMenu("x-export")}<button type="button" class="btn sm" id="tick">+20 live traces</button></div>
       <div class="tbl-wrap"><table class="xt"><thead><tr><th><input type="checkbox" id="xall" aria-label="Select all"></th><th>Time</th><th>Name</th><th>Model</th><th class="num">Latency</th><th class="num">Tokens</th><th class="num">Cost</th><th>Checks</th><th>Scores</th><th>Input</th></tr></thead><tbody id="rows"></tbody></table></div>
       <div class="row mt"><span class="flex1"></span><button class="btn sm" id="more">Load more</button></div></div></div></div>`;
   $("#xsort").value = XS.sort;
@@ -356,12 +356,78 @@ V.traces = async (q) => {
   $("#xreview").onclick = async () => { const by = needName(); if (!by) return; try { const r = await api("/api/review", { body: { project: P(), trace_ids: [...XS.picked], reason: XS.query ? `Search: ${XS.query}` : "Picked on Tracing", by } }); toast(`${r.added} trace(s) added to the review queue`, "ok"); refreshStatus(); } catch (e) { toast(e.message, "bad"); } };
   $("#more").onclick = () => { offset += 50; load(true); };
   $("#tick").onclick = async () => { const r = await api("/api/sim/tick", { body: { project: P(), n: 20 } }); toast(`+${r.added} traces (current production prompts)`, "ok"); reload(); refreshStatus(); };
+  bindExport("x-export", fmt => `/api/traces/export?${xParams({ fmt })}`);
+  await reload();
+};
+
+/* Export the rows the current filters show (up to 10,000) as CSV or JSON. */
+const exportMenu = id => `<details class="menu" id="${id}"><summary class="btn sm">⇩ Export</summary><div class="menu-pop"><button type="button" data-xf="csv">CSV (spreadsheet)</button><button type="button" data-xf="json">JSON</button></div></details>`;
+function bindExport(id, urlFor) {
+  $$(`#${id} [data-xf]`).forEach(b => b.onclick = () => {
+    const a = document.createElement("a"); a.href = urlFor(b.dataset.xf); a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+    $(`#${id}`).open = false; toast("Download started (at most 10,000 rows)", "ok");
+  });
+}
+
+/* ------------------------------------------------------------------ Observations: every step of every trace */
+const OS = { q: "", query: "", hours: 24, sel: {}, sort: "time", list: [] };
+const OBS_FACETS = { type: "Type", name: "Name", model: "Model", status: "Status", environment: "Environment" };
+const OBS_PARAM = { type: "types", name: "names", model: "models", status: "statuses", environment: "environments" };
+function oParams(extra = {}) {
+  const p = new URLSearchParams({ project: P(), ...extra });
+  if (OS.q.trim()) p.set("q", OS.q.trim());
+  if (OS.query.trim()) p.set("query", OS.query.trim());
+  if (OS.hours) p.set("hours", OS.hours);
+  Object.entries(OS.sel).forEach(([k, v]) => v.length && p.set(OBS_PARAM[k], v.join(",")));
+  return p;
+}
+V.observations = async (q) => {
+  if (q.get("type")) OS.sel = { type: [q.get("type")] };
+  let offset = 0;
+  view().innerHTML = `<h1>Observations</h1><p class="sub">Every step inside every trace in one table: model calls (generations), retrievals, tool calls, agent steps and guardrails. Filter to e.g. all LLM calls of one model, then sort by cost or latency.</p>
+  <div class="xq"><input id="oq" value="${esc(OS.q)}" placeholder="Search step names, inputs, outputs or trace ids" aria-label="Search observations">
+    <input id="otq" value="${esc(OS.query)}" placeholder="Trace filter, e.g. env:production tag:enterprise" aria-label="Trace filter" style="max-width:300px">
+    <select id="oh" aria-label="Time range">${[[1, "Last hour"], [6, "Last 6 h"], [24, "Last 24 h"], [168, "Last 7 days"], [0, "All time"]].map(([v, l]) => `<option value="${v}" ${Number(OS.hours) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+  <div class="row xviews">${[["All", ""], ["Generations (LLM calls)", "llm"], ["Retrievals", "retrieval"], ["Tools", "tool"], ["Agents", "agent"]].map(([l, t]) => `<button type="button" class="btn sm ${(OS.sel.type || []).join() === t ? "on" : ""}" data-otype="${t}">${l}</button>`).join("")}
+    <span class="flex1"></span><label class="small muted">Sort <select id="osort"><option value="time">newest</option><option value="latency">slowest</option><option value="cost">most expensive</option><option value="tokens">most tokens</option></select></label></div>
+  <div class="xlay"><aside class="card facets" id="ofacets" aria-label="Filters"><div class="muted small">Loading filters…</div></aside>
+    <div class="xmain"><div class="card"><div class="row xbulk"><span class="small muted" id="ocnt"></span><span class="flex1"></span>${exportMenu("o-export")}</div>
+      <div class="tbl-wrap"><table class="xt"><thead><tr><th>Start</th><th>Type</th><th>Name</th><th>Trace</th><th>Model</th><th>Env</th><th class="num">Latency</th><th class="num">Tokens</th><th class="num">Cost</th><th>Status</th><th>Input</th></tr></thead><tbody id="orows"></tbody></table></div>
+      <div class="row mt"><span class="flex1"></span><button class="btn sm" id="omore">Load more</button></div></div></div></div>`;
+  $("#osort").value = OS.sort;
+  const facetsLoad = async () => {
+    const f = await api(`/api/observations/facets?${oParams()}`);
+    $("#ofacets").innerHTML = `<div class="row" style="justify-content:space-between"><b>Filters</b><span class="small muted">none ticked = all</span></div>` +
+      Object.keys(OBS_FACETS).map(k => `<details class="fg" open><summary>${OBS_FACETS[k]}</summary>${(f[k] || []).map(x => `<label class="fv"><input type="checkbox" data-ok="${k}" value="${esc(x.value)}" ${(OS.sel[k] || []).includes(String(x.value)) ? "checked" : ""}><span>${k === "type" ? `${TYPE_ICO[x.value] || "↔"} ` : ""}${k === "model" ? mdl(x.value) : esc(x.value)}</span><span class="fn">${Number(x.n).toLocaleString()}</span></label>`).join("") || '<div class="small muted">–</div>'}</details>`).join("");
+    $$("[data-ok]").forEach(c => c.onchange = () => { OS.sel[c.dataset.ok] = $$(`[data-ok="${c.dataset.ok}"]`).filter(x => x.checked).map(x => x.value); reload(); });
+  };
+  const load = async append => {
+    const d = await api(`/api/observations?${oParams({ limit: 50, offset, sort: OS.sort })}`);
+    const h = d.items.map(s => `<tr class="click" data-obs="${esc(s.trace_id)}" data-sid="${esc(s.id)}"><td class="small nowrap">${esc(when(s.trace_ts))}${s.start_ms ? ` <span class="muted">+${ms(s.start_ms)}</span>` : ""}</td>
+      <td class="small nowrap">${TYPE_ICO[s.type] || "↔"} ${esc(s.type)}</td><td>${esc(s.name)}</td><td class="small">${esc(s.trace_name)}</td><td class="small nowrap">${s.model ? mdl(s.model) : "–"}</td><td class="small">${esc(s.environment)}</td>
+      <td class="num ${durCls(s.latency_ms)}">${ms(s.latency_ms)}</td><td class="num">${(s.tokens_in || 0) + (s.tokens_out || 0) || "–"}</td><td class="num">${s.cost ? usd(s.cost) : "–"}</td>
+      <td class="small">${s.status === "error" ? badge("error", "b-bad") : badge("ok", "b-ok")}</td><td class="small muted clip">${esc(s.input)}</td></tr>`).join("");
+    $("#orows").innerHTML = append ? $("#orows").innerHTML + h : (h || `<tr><td colspan="11" class="empty">No steps match. Try a wider time range or clear the filters.</td></tr>`);
+    $("#ocnt").textContent = `${Math.min(offset + d.items.length, d.total).toLocaleString()} of ${d.total.toLocaleString()} observations`; $("#omore").disabled = offset + d.items.length >= d.total;
+    $$("[data-obs]").forEach(r => r.onclick = () => { XS.list = [...new Set($$("[data-obs]").map(x => x.dataset.obs))]; TV.node = r.dataset.sid; TV.keepNode = true; traceDrawer(r.dataset.obs); });
+  };
+  const reload = async () => {
+    offset = 0; $$("[data-otype]").forEach(b => b.classList.toggle("on", (OS.sel.type || []).join() === b.dataset.otype));
+    try { await Promise.all([load(), facetsLoad()]); } catch (e) { $("#orows").innerHTML = `<tr><td colspan="11" class="bad-t">${esc(e.message)}</td></tr>`; }
+  };
+  const typed = (el, key) => { el.oninput = () => { clearTimeout(V._q); V._q = setTimeout(() => { OS[key] = el.value; reload(); }, 500); }; };
+  typed($("#oq"), "q"); typed($("#otq"), "query");
+  $("#oh").onchange = () => { OS.hours = Number($("#oh").value); reload(); };
+  $("#osort").onchange = () => { OS.sort = $("#osort").value; reload(); };
+  $$("[data-otype]").forEach(b => b.onclick = () => { OS.sel.type = b.dataset.otype ? [b.dataset.otype] : []; reload(); });
+  $("#omore").onclick = () => { offset += 50; load(true); };
+  bindExport("o-export", fmt => `/api/observations/export?${oParams({ fmt })}`);
   await reload();
 };
 
 /* ------------------------------------------------------------------ Trace viewer: step tree + details */
 const TYPE_ICO = { llm: "✦", retrieval: "⌕", tool: "⚒", chain: "⛓", agent: "◈", embedding: "≋", guardrail: "⛨", span: "↔" };
-const TV = { d: null, node: "__trace", tab: "preview", fmt: "pretty", dss: null };
+const TV = { d: null, node: "__trace", tab: "preview", fmt: "pretty", dss: null, mode: "tree" };
 const durCls = v => v > 6000 ? "bad-t" : v > 2000 ? "warn-t" : "muted";
 function jsonView(v, depth = 0) {
   if (v === null) return '<span class="j-null">null</span>';
@@ -390,10 +456,74 @@ function spanTree(t, spans) {
   return `<button type="button" class="tn ${TV.node === "__trace" ? "on" : ""} ${t.status === "error" ? "err" : ""}" data-node="__trace" style="--d:0"><span class="tn-ico">◉</span><span class="tn-name"><b>${esc(t.name)}</b></span><span class="tn-dur ${durCls(t.latency_ms)}">${ms(t.latency_ms)}</span></button>` +
     (kids.__root || []).map(s => node(s, 1)).join("");
 }
+/* Steps in the order they appear in the tree (parents before children, siblings by start time), with their depth. */
+function spanOrder(spans) {
+  const ids = new Set(spans.map(s => s.id)), kids = {}, out = [];
+  spans.forEach(s => { const k = s.parent_id && ids.has(s.parent_id) ? s.parent_id : "__root"; (kids[k] = kids[k] || []).push(s); });
+  Object.values(kids).forEach(l => l.sort((a, b) => (a.start_ms || 0) - (b.start_ms || 0)));
+  const walk = (s, depth) => { out.push({ s, depth }); (kids[s.id] || []).forEach(c => walk(c, depth + 1)); };
+  (kids.__root || []).forEach(s => walk(s, 1));
+  return { out, kids };
+}
+const TYPE_COLOR = { llm: "#7c6cf0", retrieval: "#2f9e8f", tool: "#d9822b", agent: "#4b5bd6", chain: "#8a8f98", guardrail: "#c2410c", embedding: "#0ea5e9", span: "#8a8f98" };
+/* Timeline: one bar per step on a shared time axis, so waits and parallel calls are visible at a glance. */
+function spanTimeline(t, spans) {
+  const { out } = spanOrder(spans);
+  const total = Math.max(t.latency_ms || 0, 1, ...spans.map(s => (s.start_ms || 0) + (s.latency_ms || 0)));
+  const ticks = [0, .25, .5, .75, 1].map(f => `<span style="left:${f * 100}%">${ms(total * f)}</span>`).join("");
+  const row = (id, name, ico, depth, start, len, cls, color) => `<button type="button" class="tl ${TV.node === id ? "on" : ""} ${cls}" data-node="${esc(id)}">
+      <span class="tl-name" style="padding-left:${depth * 10}px">${ico} ${name}</span>
+      <span class="tl-track"><i style="left:${start / total * 100}%;width:${Math.max(0.6, len / total * 100)}%;background:${color}"></i><em style="left:min(${(start + len) / total * 100}%, calc(100% - 48px))">${ms(len)}</em></span></button>`;
+  return `<div class="tl-axis"><span></span><span class="tl-ticks">${ticks}</span></div>` +
+    row("__trace", `<b>${esc(t.name)}</b>`, "◉", 0, 0, t.latency_ms || total, t.status === "error" ? "err" : "", "var(--faint)") +
+    out.map(({ s, depth }) => row(s.id, esc(s.name), TYPE_ICO[s.type] || "↔", depth, s.start_ms || 0, s.latency_ms || 0, s.status === "error" ? "err" : "", TYPE_COLOR[s.type] || "#8a8f98")).join("");
+}
+/* Agent graph: the steps as a flow from start to end. Steps with the same name are one node, so loops and repeated tool calls show as one box with a count. */
+function spanGraph(t, spans) {
+  const { kids } = spanOrder(spans);
+  const nodes = new Map([["__start__", { id: "__start__", label: "start", type: "start", n: 0 }]]), edges = new Map();
+  const key = s => `${s.type}:${s.name}`;
+  spans.forEach(s => { const k = key(s); const n = nodes.get(k) || { id: k, label: s.name, type: s.type, n: 0, ms: 0, err: 0, first: s.id }; n.n++; n.ms += s.latency_ms || 0; n.err += s.status === "error"; nodes.set(k, n); });
+  nodes.set("__end__", { id: "__end__", label: "end", type: "end", n: 0 });
+  const edge = (a, b) => { if (a === b) return; const k = `${a}→${b}`; edges.set(k, { a, b, n: (edges.get(k) || { n: 0 }).n + 1 }); };
+  const roots = kids.__root || [];
+  if (!roots.length) edge("__start__", "__end__");
+  // within each parent: parent → first child, then child → next child; the last step to finish → end
+  roots.forEach((s, i) => edge(i ? key(roots[i - 1]) : "__start__", key(s)));
+  Object.entries(kids).forEach(([pid, list]) => { if (pid === "__root") return; const p = spans.find(s => s.id === pid); list.forEach((c, i) => edge(i ? key(list[i - 1]) : key(p), key(c))); });
+  const leaves = spans.filter(s => !kids[s.id]).sort((a, b) => ((a.start_ms || 0) + (a.latency_ms || 0)) - ((b.start_ms || 0) + (b.latency_ms || 0)));
+  if (leaves.length) edge(key(leaves[leaves.length - 1]), "__end__");
+  // layers: longest path from start, ignoring edges that go back up (loops)
+  const level = new Map([["__start__", 0]]), order = [...nodes.keys()];
+  for (let pass = 0; pass < order.length; pass++) {
+    let changed = false;
+    edges.forEach(e => { if (!level.has(e.a)) return; const want = level.get(e.a) + 1; if (want > (level.get(e.b) ?? -1) && want < order.length) { level.set(e.b, want); changed = true; } });
+    if (!changed) break;
+  }
+  order.forEach(k => level.has(k) || level.set(k, 1));
+  const rowsBy = {}; order.forEach(k => (rowsBy[level.get(k)] = rowsBy[level.get(k)] || []).push(k));
+  const W = 300, NH = 40, GAP = 34, pos = new Map();
+  Object.entries(rowsBy).forEach(([lv, ks]) => ks.forEach((k, i) => { const nw = Math.min(220, (W - 10 * (ks.length - 1)) / ks.length); pos.set(k, { x: (W - (nw * ks.length + 10 * (ks.length - 1))) / 2 + i * (nw + 10), y: 10 + Number(lv) * (NH + GAP), w: nw }); }));
+  const H = 20 + (Math.max(...[...pos.values()].map(p => p.y)) + NH);
+  let svg = `<svg class="ag" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Agent graph"><defs><marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="var(--muted)"/></marker></defs>`;
+  edges.forEach(e => {
+    const A = pos.get(e.a), B = pos.get(e.b), x1 = A.x + A.w / 2, x2 = B.x + B.w / 2;
+    const d = B.y > A.y ? `M${x1},${A.y + NH} C${x1},${A.y + NH + GAP / 2} ${x2},${B.y - GAP / 2} ${x2},${B.y - 2}` : `M${A.x + A.w},${A.y + NH / 2} C${W + 4},${A.y + NH / 2} ${W + 4},${B.y + NH / 2} ${B.x + B.w},${B.y + NH / 2}`;
+    svg += `<path d="${d}" fill="none" stroke="var(--muted)" stroke-width="1.3" ${B.y > A.y ? "" : 'stroke-dasharray="4 3"'} marker-end="url(#ah)"/>`;
+    if (e.n > 1) svg += `<text x="${(x1 + x2) / 2 + 6}" y="${(A.y + NH + B.y) / 2 + 3}" class="ag-n">×${e.n}</text>`;
+  });
+  nodes.forEach(n => {
+    const p = pos.get(n.id), term = n.type === "start" || n.type === "end", sel = n.first && TV.node === n.first;
+    svg += `<g class="ag-node ${term ? "term" : ""} ${sel ? "on" : ""}" ${n.first ? `data-node="${esc(n.first)}" tabindex="0"` : ""}><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${NH}" rx="${term ? NH / 2 : 7}" ${term ? "" : `style="stroke:${n.err ? "var(--bad)" : TYPE_COLOR[n.type] || "#8a8f98"}"`}/>
+      <text x="${p.x + p.w / 2}" y="${p.y + (term ? 24 : 17)}" text-anchor="middle" class="ag-l">${term ? n.label : `${TYPE_ICO[n.type] || "↔"} ${esc(n.label.length > 26 ? n.label.slice(0, 25) + "…" : n.label)}`}</text>
+      ${term ? "" : `<text x="${p.x + p.w / 2}" y="${p.y + 32}" text-anchor="middle" class="ag-s">${esc(n.type)}${n.n > 1 ? ` ×${n.n}` : ""} · ${ms(n.ms)}${n.err ? ` · ${n.err} failed` : ""}</text>`}</g>`;
+  });
+  return svg + "</svg><p class=\"small muted\">Click a box to open that step. Steps that repeat show as one box with a count; dashed arrows go back to an earlier step.</p>";
+}
 async function traceDrawer(id) {
   try {
     const [d, dss] = await Promise.all([api(`/api/traces/${encodeURIComponent(id)}`), TV.dss ? TV.dss : api(`/api/datasets?project=${P()}`).catch(() => [])]);
-    Object.assign(TV, { d, dss, node: TV.d && TV.d.trace.id === id ? TV.node : "__trace" });
+    Object.assign(TV, { d, dss, node: TV.keepNode || (TV.d && TV.d.trace.id === id) ? TV.node : "__trace", keepNode: false });
     if (!($("#drawer").classList.contains("on") && $("#tv"))) openDrawer('<div id="tv"></div>', true);
     renderTV();
   } catch (e) { toast(e.message, "bad"); }
@@ -405,19 +535,22 @@ function renderTV() {
   $("#tv").innerHTML = `<div class="tv-head"><span class="badge b-info">Trace</span><b class="mono">${esc(t.name)}</b><span class="hash clip">${esc(t.id)}</span><span class="flex1"></span>
       <button type="button" class="icon-btn" id="tv-copy" title="Copy trace id">⧉</button>
       <button type="button" class="icon-btn" id="tv-prev" ${idx > 0 ? "" : "disabled"} title="Previous trace (K)">↑ K</button><button type="button" class="icon-btn" id="tv-next" ${idx >= 0 && idx < XS.list.length - 1 ? "" : "disabled"} title="Next trace (J)">↓ J</button></div>
-    <div class="tv"><nav class="tv-tree" aria-label="Steps">${spanTree(t, d.spans)}</nav>
+    <div class="tv ${TV.mode !== "tree" ? "wide" : ""}"><nav class="tv-tree" aria-label="Steps"><div class="seg mini tv-mode">${[["tree", "Tree"], ["timeline", "Timeline"], ["graph", "Agent graph"]].map(([k, l]) => `<button type="button" class="${TV.mode === k ? "on" : ""}" data-mode="${k}">${l}</button>`).join("")}</div>
+      ${TV.mode === "timeline" ? spanTimeline(t, d.spans) : TV.mode === "graph" ? spanGraph(t, d.spans) : spanTree(t, d.spans)}</nav>
     <section class="tv-detail"><h2>${sp ? `${esc(sp.name)} ${badge(sp.type, "b-mute")}` : esc(t.name)}</h2>
       <div class="row tv-actions"><button type="button" class="btn sm" id="tv-annot">✎ Annotate</button><button type="button" class="btn sm" id="tv-review" ${rev ? "disabled" : ""}>${rev ? "In the review queue" : "Send to review"}</button>
         <select id="dsel" aria-label="Dataset">${(TV.dss || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button type="button" class="btn sm" id="todata">Add to dataset</button></div>
       <p class="small muted">${esc(when(t.ts))}${sp && sp.start_ms ? ` · starts at +${ms(sp.start_ms)}` : ""}</p>
       <div class="kvs">${chip("Latency", ms(sp ? sp.latency_ms : t.latency_ms))}${chip("Status", st(sp ? sp.status : t.status))}${chip("Model", mdl(sp ? sp.model : t.model))}
-        ${!sp ? chip("Session", t.session_id ? `<a href="#" data-session="${esc(t.session_id)}">${esc(t.session_id)}</a>` : "") + chip("User", t.user_id ? `<a href="#" data-user="${esc(t.user_id)}">${esc(t.user_id)}</a>` : "") : ""}
+        ${!sp ? chip("Env", esc((t.metadata || {}).environment || "default")) + chip("Release", esc((t.metadata || {}).release || "")) + chip("Tags", (t.tags || []).map(x => esc(x)).join(", ")) : ""}
+        ${!sp ? chip("Session",t.session_id ? `<a href="#" data-session="${esc(t.session_id)}">${esc(t.session_id)}</a>` : "") + chip("User", t.user_id ? `<a href="#" data-user="${esc(t.user_id)}">${esc(t.user_id)}</a>` : "") : ""}
         ${chip("Prompt", t.prompt_name ? `${esc(t.prompt_name)} v${esc(t.prompt_version || "–")}` : "")}${chip("Tokens", sp ? `${sp.tokens_in || 0}/${sp.tokens_out || 0}` : `${t.tokens_in}/${t.tokens_out}`)}${chip("Cost", usd(sp ? sp.cost : t.cost))}${!sp && t.redactions ? chip("Masked", t.redactions) : ""}</div>
       <div class="row tabs2" role="tablist">${[["preview", "Preview"], ["checks", `Checks${failed ? ` (${failed} failed)` : ""}`], ["scores", `Scores (${d.scores.length})`], ["comments", `Comments (${(d.comments || []).length})`], ["json", "JSON"]].map(([k, l]) => `<button type="button" role="tab" class="tab ${TV.tab === k ? "on" : ""}" data-tab="${k}" aria-selected="${TV.tab === k}">${l}</button>`).join("")}
         <span class="flex1"></span>${TV.tab === "preview" ? `<span class="seg mini"><button type="button" class="${TV.fmt === "pretty" ? "on" : ""}" data-fmt="pretty">Formatted</button><button type="button" class="${TV.fmt === "json" ? "on" : ""}" data-fmt="json">JSON</button></span>` : ""}</div>
       <div id="tv-body"></div></section></div>`;
   renderTVBody(sp);
-  $$("[data-node]").forEach(b => b.onclick = () => { TV.node = b.dataset.node; renderTV(); });
+  $$("[data-node]").forEach(b => { b.onclick = () => { TV.node = b.dataset.node; renderTV(); }; b.onkeydown = e => { if (e.key === "Enter") b.onclick(); }; });
+  $$("[data-mode]").forEach(b => b.onclick = () => { TV.mode = b.dataset.mode; renderTV(); });
   $$("[data-tab]").forEach(b => b.onclick = () => { TV.tab = b.dataset.tab; renderTV(); });
   $$("[data-fmt]").forEach(b => b.onclick = () => { TV.fmt = b.dataset.fmt; renderTV(); });
   $("#tv-copy").onclick = () => copyText(t.id);

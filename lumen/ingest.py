@@ -167,8 +167,12 @@ def ingest_traces(conn, project_id, traces, actor="sdk", ts_default=None):
                 skipped += 1
                 continue
             spans = normalize(t)
-            md = t.get("metadata") if isinstance(t.get("metadata"), dict) else {}
-            llm = [s for s in spans if s["type"] == "llm"]
+            md = dict(t.get("metadata")) if isinstance(t.get("metadata"), dict) else {}
+            for k in ("environment", "release"):            # first-class fields, kept in metadata so every older row still fits
+                v = _short(t.get(k), 60) if isinstance(t.get(k), str) else None
+                if v:
+                    md[k] = v
+            llm =[s for s in spans if s["type"] == "llm"]
             main = llm[-1] if llm else (spans[-1] if spans else {})
             raw_in = _text(t.get("input") if t.get("input") is not None else (llm[0].get("input") if llm else None))
             raw_out = _text(t.get("output") if t.get("output") is not None else main.get("output"))

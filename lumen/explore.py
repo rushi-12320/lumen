@@ -2,6 +2,7 @@
 
 Search examples (combine freely; a leading - negates):
     latency:>2            slower than 2 seconds (latency:>800ms works too)
+    env:production        release:1.3.0     tag:enterprise
     model:smart-model     name:rag_answer   status:error   version:3   prompt:rag_answer
     user:user-042         session:sess-01234
     failed:groundedness   any failing check: failed:any
@@ -14,12 +15,18 @@ from datetime import datetime, timedelta, timezone
 
 from .db import iso_minus, now_iso, one, rows
 
+ENV = "COALESCE(json_extract(CASE WHEN json_valid(t.metadata) THEN t.metadata END,'$.environment'),'default')"
+RELEASE = "json_extract(CASE WHEN json_valid(t.metadata) THEN t.metadata END,'$.release')"
+TAGS_OF = "json_each(CASE WHEN json_valid(t.tags) THEN t.tags ELSE '[]' END)"
+TAG_SQL = "EXISTS (SELECT 1 FROM " + TAGS_OF + " j WHERE j.value IN ({}))"
 TOKEN = re.compile(r'(-?)([A-Za-z_][\w.]*):(>=|<=|>|<|=)?("[^"]*"|\S+)|(-?)"([^"]*)"|(-?)(\S+)')
 COLUMNS = {"name": "t.name", "route": "t.name", "model": "t.model", "status": "t.status", "version": "t.prompt_version",
-           "prompt": "t.prompt_name", "user": "t.user_id", "session": "t.session_id"}
-KEYS = sorted(set(COLUMNS) | {"latency", "cost", "tokens", "failed", "pii", "injection", "feedback", "reviewed", "scores.<name>"})
+           "prompt": "t.prompt_name", "user": "t.user_id", "session": "t.session_id", "env": ENV, "environment": ENV,
+           "release": RELEASE}
+KEYS = sorted(set(COLUMNS) | {"tag", "latency", "cost", "tokens", "failed", "pii", "injection", "feedback", "reviewed", "scores.<name>"})
 OPS = {">": ">", "<": "<", ">=": ">=", "<=": "<=", "=": "=", None: "="}
-FACETS = {"name": "t.name", "model": "t.model", "status": "t.status", "version": "t.prompt_version"}
+FACETS = {"environment": ENV, "name": "t.name", "model": "t.model", "status": "t.status", "version": "t.prompt_version",
+          "release": RELEASE}
 
 
 class QueryError(ValueError):
@@ -55,6 +62,8 @@ def parse(query):
             key, val = key.lower(), val.strip('"')
             if key in COLUMNS:
                 frag, a = (f"{COLUMNS[key]}=?", [val]) if op in (None, "=") else (f"{COLUMNS[key]} {OPS[op]} ?", [val])
+            elif key == "tag":
+                frag, a = TAG_SQL.format("?"), [val]
             elif key in ("latency", "cost"):
                 frag, a = f"COALESCE(t.{key}{'_ms' if key == 'latency' else ''},0) {OPS[op]} ?", [_num(val, key)]
             elif key == "tokens":
@@ -99,6 +108,9 @@ def where(project, hours=None, query=None, selected=None, skip_facet=None, legac
         if k in FACETS and k != skip_facet and vals:
             sql.append(f"{FACETS[k]} IN ({','.join('?' * len(vals))})")
             args += list(vals)
+        elif k == "tag" and k != skip_facet and vals:
+            sql.append(TAG_SQL.format(",".join("?" * len(vals))))
+            args += list(vals)
     lg = legacy or {}
     for k, col in (("name", "t.name"), ("model", "t.model"), ("status", "t.status"), ("prompt_version", "t.prompt_version")):
         if lg.get(k):
@@ -121,6 +133,8 @@ def facets(conn, project, hours=None, query=None, selected=None):
     for k, col in FACETS.items():
         w, a = where(project, hours, query, selected, skip_facet=k)
         out[k] = rows(conn, f"SELECT COALESCE({col},'–') value, COUNT(*) n FROM traces t WHERE {w} GROUP BY 1 ORDER BY n DESC LIMIT 50", a)
+    w, a = where(project, hours, query, selected, skip_facet="tag")
+    out["tag"] = rows(conn, f"SELECT j.value value, COUNT(*) n FROM traces t, {TAGS_OF} j WHERE {w} GROUP BY 1 ORDER BY n DESC LIMIT 50", a)
     w, a = where(project, hours, query, selected)
     out["failed"] = rows(conn, f"SELECT e.evaluator value, COUNT(*) n FROM evals e JOIN traces t ON t.id=e.trace_id WHERE {w} AND e.passed=0 "
                                "GROUP BY 1 ORDER BY n DESC", a)

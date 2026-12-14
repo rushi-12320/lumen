@@ -17,7 +17,8 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import agents, approvals, cloud, db, evals, evaluators, events, explore, feedback, ingest, ledger, llm_gate, metrics, otlp, \
-    playground, prompts, redteam, sandbox, sdkdist, simulator, topics, dashboards, custom_evals, promptlab
+    playground, prompts, redteam, sandbox, sdkdist, simulator, topics, dashboards, custom_evals, promptlab, \
+    observations
 from .guardrails import DEFAULT_POLICY, authorize, get_policy, set_policy
 
 STATIC = os.path.join(os.path.dirname(__file__), "..", "static")
@@ -347,7 +348,8 @@ def _explore_args(request: Request):
     """Filter-panel selections arrive as repeated or comma-separated parameters: names=a,b&models=x."""
     qp = request.query_params
     sel = {}
-    for k, param in (("name", "names"), ("model", "models"), ("status", "statuses"), ("version", "versions")):
+    for k, param in (("name", "names"), ("model", "models"), ("status", "statuses"), ("version", "versions"),
+                     ("environment", "environments"), ("release", "releases"), ("tag", "tags")):
         vals = [v for raw in qp.getlist(param) for v in raw.split(",") if v]
         if vals:
             sel[k] = vals[:50]
@@ -378,6 +380,49 @@ def traces(request: Request, project: str, limit: int = 50, offset: int = 0, nam
         t["output"] = (t["output"] or "")[:160]
         t["scores"] = [{"name": s["name"], "value": s["value"], "source": s["source"]} for s in sc.get(t["id"], [])]
     return {"total": total, "items": items}
+
+
+def _download(body, media, stem, fmt):
+    return Response(body, media_type=media + "; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{stem}.{"json" if fmt == "json" else "csv"}"'})
+
+
+@app.get("/api/traces/export")
+def traces_export(request: Request, project: str, fmt: str = "csv", query: str = None, hours: float = None, limit: int = 5000,
+                  c=Depends(conn)):
+    """The traces the current search shows (up to 10,000), as CSV or JSON."""
+    _proj(c, project)
+    w, args = _explore(explore.where, project, hours, query, _explore_args(request))
+    items = observations.traces_for_export(c, project, w, args, limit)
+    return _download(*observations.render(items, observations.TRACE_COLS, fmt), f"lumen-traces-{project}", fmt)
+
+
+def _obs_args(request: Request):
+    qp, sel = request.query_params, {}
+    for k, param in (("type", "types"), ("name", "names"), ("model", "models"), ("status", "statuses"), ("environment", "environments")):
+        vals = [v for raw in qp.getlist(param) for v in raw.split(",") if v]
+        if vals:
+            sel[k] = vals[:50]
+    return sel
+
+
+@app.get("/api/observations")
+def observations_list(request: Request, project: str, q: str = None, query: str = None, hours: float = None, sort: str = "time",
+                      limit: int = 50, offset: int = 0, c=Depends(conn)):
+    return _explore(observations.listing, c, project, hours, q, _obs_args(request), query, sort, limit, offset)
+
+
+@app.get("/api/observations/facets")
+def observations_facets(request: Request, project: str, q: str = None, query: str = None, hours: float = None, c=Depends(conn)):
+    return _explore(observations.facets, c, project, hours, q, _obs_args(request), query)
+
+
+@app.get("/api/observations/export")
+def observations_export(request: Request, project: str, fmt: str = "csv", q: str = None, query: str = None, hours: float = None,
+                        limit: int = 5000, c=Depends(conn)):
+    _proj(c, project)
+    d = _explore(observations.listing, c, project, hours, q, _obs_args(request), query, "time", min(limit, 10000), 0, True)
+    return _download(*observations.render(d["items"], observations.OBS_COLS, fmt), f"lumen-observations-{project}", fmt)
 
 
 @app.get("/api/traces/facets")

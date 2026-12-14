@@ -117,8 +117,17 @@ def make_trace(rng, ts, versions, latency_spike=False):
     minute = int(datetime.fromisoformat(ts).timestamp() // 60)
     conv = (minute // 10) * 3 + minute % 3
     session, user = f"sess-{conv % 100000:05d}", f"user-{conv * 7919 % 240 + 1:03d}"
-    return {"id": tid, "name": route, "ts": ts, "user_id": user, "session_id": session,
-            "tags": [seg], "metadata": md, "prompt_name": route, "prompt_version": version, "input": inp,
+    # derived from the id, not the random stream, so the seeded demo data stays the same
+    h = int(tid[:8], 16)
+    env, channel = ("staging" if h % 10 == 0 else "production"), ("mobile" if h % 3 == 0 else "web")
+    total = max(s["start_ms"] + (s["latency_ms"] or 0) for s in spans)
+    for s in spans:
+        s["parent_id"] = "s0"
+    spans.insert(0, {"id": "s0", "type": "agent", "name": "support_agent", "input": inp, "output": None if err else out,
+                     "latency_ms": round(total, 1), "start_ms": 0, "status": "error" if err else "ok",
+                     "attrs": {"route": route, "channel": channel}})
+    return {"id": tid, "name": route, "ts": ts, "user_id": user, "session_id": session, "environment": env,
+            "release": f"1.{version}.0", "tags": [seg, channel], "metadata": md, "prompt_name": route, "prompt_version": version, "input": inp,
             "output": None if err else out, "spans": spans, "status": "error" if err else "ok"}
 
 
