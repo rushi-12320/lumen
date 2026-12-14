@@ -61,7 +61,30 @@ def public_server():
 
 
 # ------------------------------------------------------------------ URL safety
+KNOWN_BASES = {  # host -> API base path, used when someone pastes just the site address
+    "api.groq.com": "/openai/v1", "openrouter.ai": "/api/v1", "api.together.xyz": "/v1", "api.mistral.ai": "/v1",
+    "api.openai.com": "/v1", "api.deepseek.com": "/v1", "api.fireworks.ai": "/inference/v1",
+    "generativelanguage.googleapis.com": "/v1beta/openai",
+}
+_SUFFIX = re.compile(r"(/chat/completions|/completions|/chat|/responses|/models|/embeddings)+$", re.I)
+
+
+def normalize_url(url):
+    """People paste the full request URL (…/v1/chat/completions), half of it (…/v1/chat) or just the site
+    (https://api.groq.com). Reduce every form to the API base that /chat/completions is added to."""
+    url = (url or "").strip().split("?")[0].split("#")[0].rstrip("/")
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return url
+    path = _SUFFIX.sub("", u.path.rstrip("/")).rstrip("/")
+    if not path:   # just the site: the provider's known base, else the usual /v1 (Ollama, vLLM, LM Studio…)
+        path = KNOWN_BASES.get((u.hostname or "").lower(), "/v1")
+    return u._replace(path=path, query="", fragment="").geturl()
+
+
 def check_url(url, public=None):
+    url = normalize_url(url)
     public = public_server() if public is None else public
     try:
         u = urlparse(url)

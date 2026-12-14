@@ -1093,7 +1093,7 @@ V.connect = async (q) => {
     <details class="mt" ${conns.length ? "" : "open"}><summary class="btn sm">+ Add a model connection</summary>
      <label class="fld mt">Provider<select id="cprov">${provOpts}</select></label>
      <label class="fld">Name<input id="cname" placeholder="e.g. My OpenAI" maxlength="60"></label>
-     <label class="fld" id="curlw" hidden>Endpoint URL<input id="curl" placeholder="https://api.groq.com/openai/v1"></label>
+     <label class="fld" id="curlw" hidden>Endpoint URL ${tip("?", "The provider's API address, e.g. https://api.groq.com/openai/v1. Pasting the full request URL (…/chat/completions) or just the site (https://api.groq.com) also works: Lumen trims it to the right base.")}<input id="curl" placeholder="https://api.groq.com/openai/v1"></label>
      <label class="fld">API key<input id="ckey" type="password" autocomplete="off" placeholder="sk-…"></label>
      <label class="fld">Model<input id="cmodel" list="cmodels" placeholder="model name"><datalist id="cmodels"></datalist></label>
      <button class="btn primary mt" id="cadd">Save connection</button>

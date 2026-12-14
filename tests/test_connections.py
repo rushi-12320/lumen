@@ -111,6 +111,32 @@ def test_connection_validation(client, fake):
     assert not t["ok"] and "401" in t["reason"] and "rejected" in t["reason"]
 
 
+def test_endpoint_url_is_normalized():
+    n = connections.normalize_url
+    for pasted in ("https://api.groq.com/openai/v1", "https://api.groq.com/openai/v1/", "https://api.groq.com/openai/v1/chat",
+                   "https://api.groq.com/openai/v1/chat/completions", "https://api.groq.com/openai/v1/chat/chat/completions",
+                   "https://api.groq.com", " https://api.groq.com/openai/v1/models?x=1 "):
+        assert n(pasted) == "https://api.groq.com/openai/v1", pasted
+    assert n("https://openrouter.ai") == "https://openrouter.ai/api/v1"
+    assert n("http://localhost:11434") == "http://localhost:11434/v1"
+    assert n("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions") == "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+def test_saved_bad_url_still_works(client, fake):
+    """A connection saved before the fix with '/chat' on the end must work without re-adding it."""
+    cid = add_conn(client, name="Old URL", base_url=fake + "/v1").json()["id"]
+    from lumen import db
+    c = db.connect()
+    with db.tx(c):
+        c.execute("UPDATE llm_connections SET base_url=? WHERE id=?", (fake + "/v1/chat", cid))
+    c.close()
+    t = client.post(f"/api/connections/{cid}/test", json={}).json()
+    assert t["ok"], t
+    assert SEEN[-1]["path"] == "/v1/chat/completions"
+    saved = add_conn(client, name="Pasted full URL", base_url=fake + "/v1/chat/completions").json()
+    assert saved["base_url"] == fake + "/v1"
+
+
 def test_public_server_blocks_private_endpoints(monkeypatch):
     monkeypatch.setattr(connections, "public_server", lambda: True)
     for url in ("http://example.com/v1", "https://127.0.0.1/v1", "https://10.1.2.3/v1", "https://169.254.169.254/v1",
