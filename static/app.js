@@ -30,7 +30,7 @@ async function api(path, opts = {}) {
   const r = await fetch(path, init);
   if (!r.ok) {
     let m = r.statusText, j = null;
-    try { j = await r.json(); m = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* */ }
+    try { j = await r.json(); m = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? j.detail.map(d => `${(d.loc || []).slice(-1)[0] || "request"}: ${d.msg}`).join("; ") : JSON.stringify(j.detail); } catch { /* */ }
     if (r.status === 409 && j && j.reload && demoReload()) location.href = j.reload;   // public demo: copy expired
     throw new Error(m);
   }

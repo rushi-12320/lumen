@@ -92,6 +92,15 @@ def test_connection_key_is_never_returned(client, fake):
     assert SEEN[-1]["headers"]["Authorization"] == f"Bearer {SECRET}" and SEEN[-1]["body"]["model"] == "fake-1"
 
 
+def test_remove_connection(client, fake):
+    cid = add_conn(client, name="To remove", base_url=fake + "/v1").json()["id"]
+    r = client.post(f"/api/connections/{cid}/delete", json={"by": "Demo visitor"})   # exactly what the Remove button sends
+    assert r.status_code == 200, r.text
+    assert all(c["id"] != cid for c in client.get("/api/connections", params={"project": PID}).json()["connections"])
+    assert client.post(f"/api/connections/{cid}/delete", json={"by": "x"}).status_code == 404
+    assert add_conn(client, name="To remove", base_url=fake + "/v1").status_code == 200   # the name is free again
+
+
 def test_connection_validation(client, fake):
     assert add_conn(client, name="", base_url=fake + "/v1").status_code == 400
     assert add_conn(client, name="x", provider="nope").status_code == 400

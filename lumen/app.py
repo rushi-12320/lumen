@@ -922,8 +922,12 @@ async def connection_test(cid: str, body: ConnTestIn):
     return await run_in_threadpool(go)
 
 
+class ConnDeleteIn(BaseModel):
+    by: str
+
+
 @app.post("/api/connections/{cid}/delete")
-def connection_delete(cid: str, body: ByIn, c=Depends(conn)):
+def connection_delete(cid: str, body: ConnDeleteIn, c=Depends(conn)):
     return _cx(connections.delete, c, cid, need(body.by))
 
 
