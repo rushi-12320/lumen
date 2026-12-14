@@ -91,6 +91,8 @@ Your app picks up the change because it reads `lumen.get_prompt("rag_answer")`.
 | Score configs | Numeric (with a range), categorical (labels with values) and boolean scores. Scores whose name matches a config are checked against it, from the console and from `POST /v1/scores` (`lumen/annotation.py`) |
 | Annotation queues | Named queues of traces or whole sessions, each with its score configs and assignees; a one-item-at-a-time workspace with keys 1-9 and Ctrl+Enter; add items from Tracing or a trace |
 | Score analytics | Distribution and trend of any score; compare two (e.g. people vs an evaluator): matched traces, agreement, Cohen's kappa, Pearson correlation, confusion matrix, biggest disagreements |
+| Evaluate your model | Connect OpenAI, Anthropic or any OpenAI-compatible endpoint with your own API key (stored server-side, never shown again); upload test questions as CSV / JSON / JSONL (columns recognised by name); one click runs every question through the model, records each answer as a trace, scores it with the built-in checks and an LLM judge, and saves an experiment. On a public server only public https endpoints are allowed and at most 25 questions per run |
+| Prompt playground with real models | Connected models appear in the playground's model list and answer for real, with real tokens, cost and latency |
 | Comments | Notes on any trace for your team; personal data masked before storage |
 | Scores & human review | People rate answers in a review queue; apps send feedback with `lumen_sdk.score(trace_id, "user_feedback", 1)` or `POST /v1/scores` |
 | Monitoring | Dashboards by route / model / prompt version / segment, alert rules, incidents with root-cause tables |

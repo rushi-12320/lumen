@@ -97,7 +97,21 @@ def run(conn, project_id, template, values=None, model="smart-model", prompt_nam
     config = playground._llm_config()
     live = bool(config and not config.get("error"))
     generation, note = None, None
-    if live:
+    if "::" in str(model or ""):          # a model connection: the user's own key (Settings > Model connections)
+        from . import connections
+        cid, cmodel = str(model).split("::", 1)
+        try:
+            c = connections.get(conn, cid, project_id)
+        except LookupError:
+            raise ValueError("that model connection no longer exists")
+        try:
+            res = connections.call(c, cmodel, redact(prompt, True)[0])
+        except connections.CallError as e:
+            raise ValueError(f"{c['name']}: {e}")
+        answer, live, config = res["text"], False, None
+        generation = {"tokens_in": res["tokens_in"], "tokens_out": res["tokens_out"], "latency_ms": res["latency_ms"]}
+        model_used = cmodel
+    elif live:
         from .llm_gate import ollama_generate
         started = time.monotonic()
         try:
@@ -116,13 +130,15 @@ def run(conn, project_id, template, values=None, model="smart-model", prompt_nam
             model_used = config["model"]
         except Exception:
             live, note = False, "The live model was unavailable, so the sample model answered."
-    if not live:
+    if generation is not None and "::" in str(model or ""):
+        live = True
+    elif not live:
         model_used = model if model in MODELS else "smart-model"
         instructions = VAR.sub("", template)
         answer = _sample_answer(instructions, question, values.get("context", ""), found)
     t_in = (generation or {}).get("tokens_in") or len(prompt) // 4 + 8
     t_out = (generation or {}).get("tokens_out") or len(answer) // 4 + 3
-    lat = (generation or {}).get("latency_ms") or round(rng.lognormvariate(0, 0.2) * MODELS[model_used]["speed"] * (600 + 14 * t_out), 1)
+    lat = (generation or {}).get("latency_ms") or round(rng.lognormvariate(0, 0.2) * MODELS.get(model_used, MODELS["smart-model"])["speed"] * (600 + 14 * t_out), 1)
     r_lat = round(rng.uniform(30, 90), 1) if docs else 0
     tid = uuid.uuid4().hex
     spans = []
@@ -149,11 +165,15 @@ def run(conn, project_id, template, values=None, model="smart-model", prompt_nam
             "context_from_search": bool(docs), "articles": [t for t, _ in docs], "note": note}
 
 
-def info():
+def info(conn=None, project_id=None):
     config = playground._llm_config()
     live = bool(config and not config.get("error"))
-    return {"live_model": config["model"] if live else None,
-            "models": [{"id": k, "label": v["label"]} for k, v in MODELS.items()],
+    connected = []
+    if conn is not None and project_id:
+        from .connections import lab_models
+        connected = lab_models(conn, project_id)
+    return {"live_model": config["model"] if live else None, "connected": len(connected),
+            "models": connected + [{"id": k, "label": v["label"]} for k, v in MODELS.items()],
             "note": None if live else ("Sample model: no LLM is called. It follows a few instruction patterns (answer only from "
                                        "the context, add extra information, one line, JSON, summarise) and answers from 15 "
                                        "help-center articles. Latency, tokens and cost are estimates."),

@@ -59,7 +59,7 @@ let META = null, OV = null, DEMO = null;
 
 /* ------------------------------------------------------------------ nav + status */
 const NAV = [
-  ["Start", [["welcome", "Welcome & tour", "★", "", "demo"], ["playground", "Try it", "✦"]]],
+  ["Start", [["welcome", "Welcome & tour", "★", "", "demo"], ["connect", "Evaluate your model", "⇪"], ["playground", "Try it", "✦"]]],
   ["Observe", [["", "Home", "◎"], ["dashboards", "Dashboards", "▦"], ["traces", "Tracing", "≡"], ["observations", "Observations", "⋮"], ["sessions", "Sessions", "☰"], ["users", "Users", "☺"], ["topics", "Topics", "◇"],
     ["monitors", "Alerts & Incidents", "⚑", "inc"]]],
   ["Evaluate", [["review", "Annotation queues", "✎", "rev"], ["scores", "Scores", "◆"], ["evaluators", "Evaluators", "✓"], ["evals", "Datasets & Experiments", "⊿"]]],
@@ -993,7 +993,7 @@ V.evals = async (q) => {
   const [dss, exps, pls] = await Promise.all([api(`/api/datasets?project=${P()}`), api(`/api/experiments?project=${P()}`), api(`/api/prompts?project=${P()}`)]);
   const off = META.offline;
   view().innerHTML = `<h1>Evaluations</h1><p class="sub">Datasets, experiments and the release gate. Deterministic evaluators run instantly; the LLM judge runs on your local model only after you approve it.</p>
-  <div class="grid g2"><div class="card"><div class="row" style="justify-content:space-between"><h2>Datasets</h2><span><input id="dn" placeholder="new dataset name" style="width:170px"> <button class="btn sm" id="dadd">Create</button></span></div>
+  <div class="grid g2"><div class="card"><div class="row" style="justify-content:space-between"><h2>Datasets</h2><span><input id="dn" placeholder="new dataset name" style="width:170px"> <button class="btn sm" id="dadd">Create</button> <label class="btn sm" title="CSV, JSON or JSONL with a question column; expected answer and context optional">Upload file<input type="file" id="dup" hidden accept=".csv,.tsv,.json,.jsonl,.txt"></label></span></div>
     <table><tbody>${dss.map(d => `<tr class="click" data-ds="${esc(d.id)}"><td><b>${esc(d.name)}</b><div class="small muted">${esc(d.description || "")}</div></td><td class="num">${d.items} items</td></tr>`).join("") || '<tr><td class="empty">No datasets</td></tr>'}</tbody></table></div>
   <div class="card"><h2>New experiment</h2><div class="grid g2">
     <label class="fld">Dataset<select id="xd">${dss.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("")}</select></label>
@@ -1001,7 +1001,7 @@ V.evals = async (q) => {
     <label class="fld">Prompt version<input id="xv" placeholder="e.g. 5"></label><label class="fld">Name<input id="xn" placeholder="experiment name"></label></div>
     <div class="small muted mt">Evaluators</div><div class="row">${off.map(e => `<label class="small"><input type="checkbox" data-ev="${e}" ${["not_empty", "groundedness", "answer_f1", "pii_leak", "refusal"].includes(e) ? "checked" : ""}> ${esc(e)}</label>`).join("")}</div>
     <label class="fld mt">Candidate outputs (JSONL: {"item_id" or "input", "output", "latency_ms"?, "cost"?})<textarea id="xo" placeholder='{"input": "How do I reset my password?", "output": "..."}'></textarea></label>
-    <div class="row mt"><button class="btn primary" id="xup">Evaluate uploaded outputs</button><button class="btn" id="xloc">Generate with local LLM (asks permission)</button></div></div></div>
+    <div class="row mt"><button class="btn primary" id="xup">Evaluate uploaded outputs</button><a class="btn" href="#/connect">Run with your own model</a><button class="btn" id="xloc">Generate with local LLM (asks permission)</button></div></div></div>
   <div class="card mt"><div class="row" style="justify-content:space-between"><h2>Experiments</h2><span class="row"><select id="ca">${exps.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("")}</select> vs <select id="cb">${exps.map((e, i) => `<option value="${esc(e.id)}" ${i === 0 ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select><button class="btn" id="cmp">Compare</button></span></div>
     <div class="tbl-wrap"><table><thead><tr><th>Experiment</th><th>Dataset</th><th>Prompt</th><th class="num">Items</th><th class="num">Pass rate</th><th class="num">Cost</th><th>Release gate</th><th>LLM judge</th><th></th></tr></thead><tbody>
     ${exps.map(e => { const s = e.summary || {}; return `<tr><td>${esc(e.name)}<div class="small muted">${esc(e.id)} · ${esc(e.source)} · ${esc(when(e.created_at))}</div></td><td>${esc(e.dataset_name)}</td><td class="small">${esc(e.prompt_name || "–")} v${esc(e.prompt_version || "–")}</td><td class="num">${s.items ?? "–"}</td>
@@ -1010,6 +1010,11 @@ V.evals = async (q) => {
   <div id="cmpres"></div>`;
   if (exps.length > 1) $("#ca").value = exps[1].id;
   const evs = () => $$("[data-ev]").filter(c => c.checked).map(c => c.dataset.ev);
+  $("#dup").onchange = async () => {
+    const f = $("#dup").files[0]; if (!f) return;
+    try { const r = await uploadDataset(f, $("#dn").value); if (r) { toast(`Uploaded ${r.added} items into a new dataset. Columns: ${r.mapping.input}${r.mapping.expected ? ` / ${r.mapping.expected}` : ""}${r.mapping.context ? ` / ${r.mapping.context}` : ""}`, "ok"); V.evals(q); } }
+    catch (e) { toast(e.message, "bad"); }
+  };
   $("#dadd").onclick = async () => { const by = needName(); if (!by) return; await api("/api/datasets", { body: { project: P(), name: $("#dn").value, by } }).then(() => V.evals(q)).catch(e => toast(e.message, "bad")); };
   $("#xup").onclick = async () => {
     const by = needName(); if (!by) return;
@@ -1055,6 +1060,128 @@ async function dsDrawer(id) {
     <label class="fld">Add items (JSONL or CSV with input, expected, context)<textarea id="dit" placeholder='{"input": "...", "expected": "...", "context": "..."}'></textarea></label><button class="btn primary mt" id="dsave">Add items</button>
     <h3 class="mt">Items</h3>${d.items.map(i => `<div class="find small"><b>${esc(i.input)}</b>${i.expected ? `<br><span class="muted">expected:</span> ${esc(i.expected)}` : ""}${i.source_trace ? `<br><span class="muted">from trace</span> ${tl(i.source_trace)}` : ""}</div>`).join("")}`);
   $("#dsave").onclick = async () => { const by = needName(); if (!by) return; try { const r = await api(`/api/datasets/${id}/items`, { body: { text: $("#dit").value, by } }); toast(`Added ${r.added} items`, "ok"); dsDrawer(id); } catch (e) { toast(e.message, "bad"); } };
+}
+
+/* ------------------------------------------------------------------ Bring your own model: connect, upload, run */
+const BYO = { run: null, timer: null, upload: null };
+const SAMPLE_CSV = "question,expected_answer,context\n" +
+  "How do I reset my password?,Use 'Forgot password' on the login page,\"To reset your password, click 'Forgot password' on the login page and follow the email link.\"\n" +
+  "What is the API rate limit?,600 requests per minute,The API allows 600 requests per minute per key.\n" +
+  "Do you have an office in Pune?,The context does not say,Our offices are in Bengaluru and Berlin.\n";
+async function readFileText(file) {
+  if (file.size > 2 * 1024 * 1024) throw new Error("The file is larger than 2 MB");
+  return await file.text();
+}
+async function uploadDataset(file, name, datasetId) {
+  const by = needName(); if (!by) return null;
+  const text = await readFileText(file);
+  return api("/api/datasets/upload", { body: { project: P(), text, filename: file.name, name: name || "", dataset_id: datasetId || null, by } });
+}
+const mapNote = m => `Columns used: question = <b>${esc(m.input)}</b>${m.expected ? `, expected answer = <b>${esc(m.expected)}</b>` : ", no expected answer column"}${m.context ? `, context = <b>${esc(m.context)}</b>` : ""} · ${m.rows} rows`;
+V.connect = async (q) => {
+  clearInterval(BYO.timer);
+  const [cx, dss, rs] = await Promise.all([api(`/api/connections?project=${P()}`), api(`/api/datasets?project=${P()}`), api(`/api/model-runs?project=${P()}`)]);
+  const conns = cx.connections, off = META.offline;
+  const provOpts = cx.providers.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("");
+  const pickDs = q.get("dataset") || (BYO.upload && BYO.upload.dataset_id) || (dss[dss.length - 1] || {}).id;
+  view().innerHTML = `<h1>Evaluate your own model</h1>
+  <p class="sub">Connect your model, upload your test questions, press Run. Lumen sends each question to your model, records every answer as a trace, scores it with the built-in checks and an AI judge, and shows the results side by side. ${tip("How it works", "Your model is called from this server with your own API key. Lumen never trains on your data and never shares the key with the browser after you save it.")}</p>
+  <div class="grid g3 byo">
+   <div class="card"><h2><span class="stepn">1</span> Connect a model</h2>
+    ${conns.length ? `<table><tbody>${conns.map(c => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.provider_label)} · ${esc(c.default_model)} · key ${esc(c.key_hint)}</div></td>
+      <td class="num" style="white-space:nowrap"><button class="btn sm" data-ctest="${esc(c.id)}">Test</button> <button class="linkbtn" data-cdel="${esc(c.id)}">Remove</button></td></tr>`).join("")}</tbody></table>` : '<p class="small muted">No model connected yet.</p>'}
+    <details class="mt" ${conns.length ? "" : "open"}><summary class="btn sm">+ Add a model connection</summary>
+     <label class="fld mt">Provider<select id="cprov">${provOpts}</select></label>
+     <label class="fld">Name<input id="cname" placeholder="e.g. My OpenAI" maxlength="60"></label>
+     <label class="fld" id="curlw" hidden>Endpoint URL<input id="curl" placeholder="https://api.groq.com/openai/v1"></label>
+     <label class="fld">API key<input id="ckey" type="password" autocomplete="off" placeholder="sk-…"></label>
+     <label class="fld">Model<input id="cmodel" list="cmodels" placeholder="model name"><datalist id="cmodels"></datalist></label>
+     <button class="btn primary mt" id="cadd">Save connection</button>
+     <p class="small muted mt">The key is stored on this server for this project only, never shown again and never written to the audit log.${cx.hosted ? " In this hosted demo it is deleted with your demo copy. Use a key with a low spending limit." : ""}</p>
+    </details></div>
+   <div class="card"><h2><span class="stepn">2</span> Upload test questions</h2>
+    <p class="small muted">A CSV, JSON or JSONL file. One row per question; an expected answer and context are optional. Columns are recognised by name (question / prompt / input, answer / expected / ground_truth, context / document).</p>
+    <label class="fld">File<input type="file" id="ufile" accept=".csv,.tsv,.json,.jsonl,.txt"></label>
+    <label class="fld">Dataset name<input id="uname" placeholder="defaults to the file name"></label>
+    <div class="row mt"><button class="btn primary" id="ugo">Upload</button><a class="linkbtn" download="sample-questions.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(SAMPLE_CSV)}">Download a sample file</a></div>
+    <div id="ures">${BYO.upload ? `<div class="find pass small mt">Added ${BYO.upload.added} questions. ${mapNote(BYO.upload.mapping)}</div>` : ""}</div></div>
+   <div class="card"><h2><span class="stepn">3</span> Run</h2>
+    <label class="fld">Model connection<select id="rconn">${conns.map(c => `<option value="${esc(c.id)}" data-model="${esc(c.default_model)}">${esc(c.name)}</option>`).join("") || "<option value=''>connect a model first</option>"}</select></label>
+    <label class="fld">Model<input id="rmodel" value="${esc((conns[0] || {}).default_model || "")}"></label>
+    <label class="fld">Dataset<select id="rds">${dss.map(d => `<option value="${esc(d.id)}" ${d.id === pickDs ? "selected" : ""}>${esc(d.name)} (${d.items})</option>`).join("") || "<option value=''>upload a dataset first</option>"}</select></label>
+    <label class="small"><input type="checkbox" id="rjudge" checked> Also let the model judge each answer (1–5) ${tip("?", "LLM-as-a-judge: the same model rates every answer for correctness against the question, context and expected answer. It doubles the number of calls.")}</label>
+    <details class="mt"><summary class="small">Prompt and checks</summary>
+     <label class="fld mt">System prompt<textarea id="rsys" rows="3">${esc(cx.default_system || "You are a helpful assistant. Answer the user's question clearly and briefly. When context is given, answer only from the context and say so if the answer is not in it.")}</textarea></label>
+     <label class="fld">Message template ${tip("?", "{{input}} is the question, {{context}} the context column, {{expected}} the expected answer. If the row has context and the template does not use it, it is added after the question.")}<textarea id="rtpl" rows="2">{{input}}</textarea></label>
+     <label class="fld">At most this many questions<input id="rmax" type="number" min="1" value="${cx.hosted ? 25 : 100}"></label>
+     <div class="small muted">Checks</div><div class="row">${off.map(e => `<label class="small"><input type="checkbox" data-rev="${e}" ${["not_empty", "answer_f1", "groundedness", "pii_leak", "refusal"].includes(e) ? "checked" : ""}> ${esc(e)}</label>`).join("")}</div>
+    </details>
+    <button class="btn primary mt wfull" id="rgo" ${conns.length && dss.length ? "" : "disabled"}>▶ Run evaluation</button>
+    <div id="rprog"></div></div>
+  </div>
+  <div class="card mt"><h2>Runs</h2><div class="tbl-wrap"><table><thead><tr><th>Run</th><th>Model</th><th>Status</th><th class="num">Answers</th><th class="num">Pass rate</th><th class="num">Judge</th><th></th></tr></thead><tbody id="rlist">${runRows(rs)}</tbody></table></div>
+   <p class="small muted mt">Every answer is also a trace in Tracing (environment <code>evaluation</code>), and every run is an experiment you can compare on <a href="#/evals">Datasets &amp; Experiments</a>.</p></div>`;
+  const prov = () => cx.providers.find(p => p.id === $("#cprov").value);
+  const syncProv = () => { const p = prov(); $("#curlw").hidden = p.id !== "openai_compatible"; $("#cmodels").innerHTML = p.models.map(m => `<option value="${esc(m)}">`).join(""); $("#cmodel").value = p.models[0] || ""; $("#ckey").placeholder = p.id === "anthropic" ? "sk-ant-…" : p.id === "openai" ? "sk-…" : "optional for a local server"; if (!$("#cname").value) $("#cname").placeholder = `e.g. My ${p.label.split(" ")[0]}`; };
+  $("#cprov").onchange = syncProv; syncProv();
+  $("#cadd").onclick = async () => {
+    const by = needName(); if (!by) return;
+    try { await api("/api/connections", { body: { project: P(), provider: $("#cprov").value, name: $("#cname").value || prov().label.split(" ")[0], api_key: $("#ckey").value, default_model: $("#cmodel").value, base_url: $("#curl").value, by } });
+      LAB.info = null; toast("Connection saved - press Test to check the key", "ok"); V.connect(q); } catch (e) { toast(e.message, "bad"); }
+  };
+  $$("[data-ctest]").forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Testing…";
+    try { const r = await api(`/api/connections/${b.dataset.ctest}/test`, { body: {} }); toast(r.ok ? `Works: ${r.model} answered "${r.answer}" in ${ms(r.latency_ms)}` : `Failed: ${r.reason}`, r.ok ? "ok" : "bad"); }
+    catch (e) { toast(e.message, "bad"); } b.disabled = false; b.textContent = "Test";
+  });
+  $$("[data-cdel]").forEach(b => b.onclick = async () => { const by = needName(); if (!by) return; if (!confirm("Remove this connection and its key?")) return; await api(`/api/connections/${b.dataset.cdel}/delete`, { body: { by } }).catch(e => toast(e.message, "bad")); V.connect(q); });
+  $("#rconn").onchange = () => { const o = $("#rconn").selectedOptions[0]; if (o) $("#rmodel").value = o.dataset.model || ""; };
+  $("#ugo").onclick = async () => {
+    const f = $("#ufile").files[0]; if (!f) return toast("Choose a file first", "bad");
+    try { const r = await uploadDataset(f, $("#uname").value); if (!r) return; BYO.upload = r; toast(`Uploaded ${r.added} questions`, "ok"); location.hash = `#/connect?dataset=${r.dataset_id}`; if (location.hash === `#/connect?dataset=${r.dataset_id}`) V.connect(new URLSearchParams(`dataset=${r.dataset_id}`)); }
+    catch (e) { toast(e.message, "bad"); }
+  };
+  $("#rgo").onclick = async () => {
+    const by = needName(); if (!by) return;
+    $("#rgo").disabled = true;
+    try {
+      const r = await api("/api/model-runs", { body: { project: P(), connection_id: $("#rconn").value, model: $("#rmodel").value, dataset_id: $("#rds").value,
+        judge: $("#rjudge").checked, system: $("#rsys").value, template: $("#rtpl").value, max_items: Number($("#rmax").value) || null,
+        evaluators: $$("[data-rev]").filter(c => c.checked).map(c => c.dataset.rev), by } });
+      watchRun(r.id);
+    } catch (e) { toast(e.message, "bad"); $("#rgo").disabled = false; }
+  };
+  $$("[data-rexp]").forEach(b => b.onclick = () => expDrawer(b.dataset.rexp));
+  const live = rs.find(r => r.status === "running" || r.status === "judging");
+  if (live) watchRun(live.id);
+};
+function runRows(rs) {
+  return rs.map(r => `<tr><td>${esc(r.name)}<div class="small muted">${esc(r.id)} · ${esc(when(r.created_at))} · ${esc(r.created_by)}</div></td><td class="small">${esc(r.model)}</td>
+    <td>${st(r.status)}${r.error ? `<div class="small bad-t" title="${esc(r.error)}">${esc(r.error.slice(0, 70))}</div>` : ""}</td><td class="num">${r.done - r.errors} / ${r.total}</td>
+    <td class="num">${r.summary && r.summary.pass_rate != null ? pct(r.summary.pass_rate * 100) : "–"}</td><td class="num">${r.judged || "–"}</td>
+    <td>${r.experiment_id ? `<button class="btn sm" data-rexp="${esc(r.experiment_id)}">Results</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="7" class="empty">No runs yet</td></tr>';
+}
+function watchRun(id) {
+  clearInterval(BYO.timer);
+  const tick = async () => {
+    if (!$("#rprog")) return clearInterval(BYO.timer);
+    let r; try { r = await api(`/api/model-runs/${id}`); } catch { return; }
+    const pctDone = Math.round(100 * (r.progress || 0));
+    const label = r.status === "judging" ? "The model is judging the answers…" : r.status === "running" ? `Asking the model: ${r.done} of ${r.total}${r.errors ? ` · ${r.errors} failed` : ""}` : "";
+    if (r.status === "running" || r.status === "judging") {
+      $("#rprog").innerHTML = `<div class="small mt">${esc(label)}</div><div class="bar mt-s"><span style="width:${r.status === "judging" ? 100 : pctDone}%"></span></div>`;
+      return;
+    }
+    clearInterval(BYO.timer);
+    $("#rgo").disabled = false;
+    if (r.status === "failed") { $("#rprog").innerHTML = `<div class="find fail small mt"><b>The run failed.</b> ${esc(r.error || "")}</div>`; return; }
+    const e = await api(`/api/experiments/${r.experiment_id}`), s = e.summary || {}, j = (s.evaluators || {}).llm_judge;
+    $("#rprog").innerHTML = `<div class="find pass small mt"><b>Done.</b> ${r.done - r.errors} answers · pass rate <b>${pct((s.pass_rate || 0) * 100)}</b>${j ? ` · judge avg <b>${fmt(1 + 4 * j.mean, 1)}/5</b>` : ""} · cost ${usd(s.cost_total)} · avg ${ms(s.latency_avg_ms)}${r.error ? `<br><span class="bad-t">Some calls failed: ${esc(r.error)}</span>` : ""}
+      <div class="row mt-s"><button class="btn sm primary" id="ropen">See every answer</button><a class="btn sm" href="#/traces?query=env:evaluation&hours=0">Traces</a><a class="btn sm" href="#/evals">Compare runs</a></div></div>`;
+    $("#ropen").onclick = () => expDrawer(r.experiment_id);
+    const rs = await api(`/api/model-runs?project=${P()}`); $("#rlist").innerHTML = runRows(rs); $$("[data-rexp]").forEach(b => b.onclick = () => expDrawer(b.dataset.rexp));
+  };
+  BYO.timer = setInterval(tick, 1500); tick();
 }
 
 /* ------------------------------------------------------------------ Prompts */
@@ -1489,7 +1616,7 @@ function evaluatorEditor(kinds) {
 const LAB = { panels: null, values: {}, info: null, prompts: [] };
 const labVars = () => [...new Set(LAB.panels.flatMap(p => [...p.template.matchAll(/(?<!\{)\{([A-Za-z_][A-Za-z0-9_]{0,40})\}(?!\})/g)].map(m => m[1])))];
 V.lab = async () => {
-  if (!LAB.info) LAB.info = await api("/api/lab");
+  if (!LAB.info) LAB.info = await api(`/api/lab?project=${P()}`);
   LAB.prompts = await api(`/api/prompts?project=${P()}`);
   if (!LAB.panels) {
     const rag = LAB.prompts.find(p => p.name === "rag_answer");
@@ -1506,7 +1633,8 @@ function drawLab() {
   const opts = LAB.prompts.flatMap(p => p.versions.map(v => `<option value="${esc(p.name)}|${v.version}">${esc(p.name)} v${v.version}${Object.entries(p.labels).filter(([, l]) => l.version === v.version).map(([k]) => ` (${k})`).join("")}</option>`)).join("");
   view().innerHTML = `<div class="row" style="align-items:flex-end"><div><h1>Prompt playground</h1><p class="sub" style="margin-bottom:0">Edit a prompt, run it on a question, and compare versions side by side. Every run is a real trace, checked by the same evaluators as production.</p></div><span class="flex1"></span>
     <button class="btn" id="lab-add" ${LAB.panels.length >= 3 ? "disabled" : ""}>+ Compare another version</button><button class="btn primary" id="lab-run">Run all <kbd>Ctrl ↵</kbd></button></div>
-  ${LAB.info.note ? `<p class="small muted mt">${esc(LAB.info.note)}</p>` : `<p class="small ok-t mt">Live model: ${esc(LAB.info.live_model)}</p>`}
+  ${LAB.info.connected ? `<p class="small ok-t mt">Your connected models are at the top of each Model list: they answer for real with your API key.</p>` : `<p class="small muted mt">Want real answers? <a href="#/connect">Connect your own model</a> (OpenAI, Anthropic or any OpenAI-compatible endpoint) and pick it in the Model list.</p>`}
+  ${LAB.info.note ? `<p class="small muted">${esc(LAB.info.note)}</p>` : `<p class="small ok-t">Live model: ${esc(LAB.info.live_model)}</p>`}
   <div class="card mt"><h2>Variables</h2><div class="grid g2">${vars.map(v => `<label class="fld">{${esc(v)}}${v === "context" ? ' <span class="muted">(leave empty to fill it from the help-center search)</span>' : ""}
     <textarea data-var="${esc(v)}" rows="${v === "context" ? 3 : 2}" placeholder="${v === "context" ? "Filled automatically from the question" : ""}">${esc(LAB.values[v] || "")}</textarea></label>`).join("") || '<p class="small muted">This prompt has no {variables}.</p>'}</div>
     ${vars.includes("input") ? `<div class="row mt">${LAB.info.examples.map(e => `<button type="button" class="chipbtn" data-ex="${esc(e.input)}">${esc(e.input)}</button>`).join("")}</div>` : ""}</div>
@@ -1526,7 +1654,7 @@ function drawLab() {
     Object.assign(LAB.panels[s.dataset.load], { name: n, version: Number(v), template: r.template, edited: false, out: null, model: LAB.info.models.some(m => m.id === r.model) ? r.model : "smart-model" }); drawLab(); });
   $$("[data-close]").forEach(b => b.onclick = () => { LAB.panels.splice(Number(b.dataset.close), 1); drawLab(); });
   $$("[data-save]").forEach(b => b.onclick = async () => { const p = LAB.panels[b.dataset.save], by = needName(); if (!by) return; const name = $(`[data-pname="${b.dataset.save}"]`).value.trim();
-    try { const r = await api("/api/prompts", { body: { project: P(), name, template: p.template, model: p.model, note: "from the prompt playground", by } });
+    try { const r = await api("/api/prompts", { body: { project: P(), name, template: p.template, model: String(p.model).split("::").pop(), note: "from the prompt playground", by } });
       Object.assign(p, { name, version: r.version, edited: false }); LAB.prompts = await api(`/api/prompts?project=${P()}`); toast(`Saved ${name} v${r.version}. Run an experiment on Datasets & Experiments before promoting it.`, "ok"); drawLab(); } catch (e) { toast(e.message, "bad"); } });
   $("#lab-add").onclick = () => { const last = LAB.panels[LAB.panels.length - 1]; LAB.panels.push({ ...last, out: null }); drawLab(); };
   $("#lab-run").onclick = runLab;
@@ -1622,7 +1750,7 @@ $("#theme").onclick = () => {
 };
 $("#operator").value = store.get("operator", "");
 $("#operator").oninput = e => store.set("operator", e.target.value.trim());
-$("#project").onchange = async e => { store.set("project", e.target.value); LAB.panels = null; CFG.list = CFG.queues = null; await refreshStatus(); route(); };
+$("#project").onchange = async e => { store.set("project", e.target.value); LAB.panels = null; LAB.info = null; BYO.upload = null; CFG.list = CFG.queues = null; await refreshStatus(); route(); };
 window.addEventListener("hashchange", route);
 async function demoBanner() {
   let d; try { d = await api("/api/demo"); } catch { return; }

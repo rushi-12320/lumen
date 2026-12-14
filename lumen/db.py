@@ -91,6 +91,11 @@ CREATE TABLE IF NOT EXISTS annotation_queues(id TEXT PRIMARY KEY, project_id TEX
 CREATE TABLE IF NOT EXISTS queue_items(id TEXT PRIMARY KEY, queue_id TEXT, project_id TEXT, object_type TEXT, object_id TEXT, status TEXT,
   added_at TEXT, added_by TEXT, done_at TEXT, done_by TEXT, UNIQUE(queue_id, object_type, object_id));
 CREATE INDEX IF NOT EXISTS ix_queue_items ON queue_items(queue_id, status, added_at);
+CREATE TABLE IF NOT EXISTS llm_connections(id TEXT PRIMARY KEY, project_id TEXT, name TEXT, provider TEXT, base_url TEXT, api_key TEXT,
+  default_model TEXT, created_at TEXT, created_by TEXT, UNIQUE(project_id, name));
+CREATE TABLE IF NOT EXISTS model_runs(id TEXT PRIMARY KEY, project_id TEXT, dataset_id TEXT, connection_id TEXT, model TEXT, name TEXT,
+  status TEXT, total INTEGER, done INTEGER, errors INTEGER, judged INTEGER, experiment_id TEXT, params TEXT, error TEXT,
+  created_at TEXT, created_by TEXT, finished_at TEXT);
 """
 # columns added after a table first shipped: (table, column, type). connect() adds any that an older database lacks.
 MIGRATIONS = [("scores", "data_type", "TEXT"), ("scores", "string_value", "TEXT"), ("scores", "config_id", "TEXT"),

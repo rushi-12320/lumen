@@ -462,3 +462,11 @@ table.cm { width: auto; margin-top: 8px; } table.cm td, table.cm th { padding: 5
 .kpi .val.sm { font-size: 20px; }
 .grid.tight { gap: 8px; }
 @media (max-width: 1000px) { .qw { grid-template-columns: minmax(0, 1fr); } .qw-form { position: static; } }
+
+/* Evaluate your own model */
+.byo .card { display: flex; flex-direction: column; }
+.byo h2 { display: flex; align-items: center; gap: 8px; }
+.stepn { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--amber); color: #fff; font-size: 13px; font-weight: 700; }
+.byo details > summary { list-style: none; cursor: pointer; display: inline-block; }
+.byo details > summary::-webkit-details-marker { display: none; }
+@media (max-width: 1100px) { .byo.g3 { grid-template-columns: minmax(0, 1fr); } }

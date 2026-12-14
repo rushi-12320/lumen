@@ -18,6 +18,12 @@ DEFAULT_PRICING = {  # USD per 1M tokens - example values, edit in Settings to m
     "fast-model": {"in": 0.15, "out": 0.60},
     "smart-model": {"in": 2.50, "out": 10.00},
     "local-llama3.1": {"in": 0.0, "out": 0.0},
+    # real models a connection (Settings > Model connections) may call; check your provider's current price list
+    "claude-opus-5-5": {"in": 4.00, "out": 20.00},
+    "claude-sonnet-5-5": {"in": 2.00, "out": 10.00},
+    "claude-haiku-5-5": {"in": 0.10, "out": 0.50},
+    "gpt-4o": {"in": 2.50, "out": 10.00},
+    "gpt-4o-mini": {"in": 0.15, "out": 0.60},
 }
 
 

@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import agents, approvals, cloud, db, evals, evaluators, events, explore, feedback, ingest, ledger, llm_gate, metrics, otlp, \
     playground, prompts, redteam, sandbox, sdkdist, simulator, topics, dashboards, custom_evals, promptlab, \
-    observations, annotation
+    observations, annotation, connections
 from .guardrails import DEFAULT_POLICY, authorize, get_policy, set_policy
 
 STATIC = os.path.join(os.path.dirname(__file__), "..", "static")
@@ -868,8 +868,113 @@ class LabRunIn(BaseModel):
 
 
 @app.get("/api/lab")
-def lab_info():
-    return promptlab.info()
+def lab_info(project: Optional[str] = None, c=Depends(conn)):
+    return promptlab.info(c, project)
+
+
+# ------------------------------------------------------------------ bring your own model: connections, upload, runs
+def _cx(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except (ValueError, connections.CallError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/connections")
+def connection_list(project: str, c=Depends(conn)):
+    return {"connections": connections.listing(c, project), "hosted": connections.public_server(),
+            "default_system": connections.DEFAULT_SYSTEM,
+            "providers": [{"id": k, "label": v["label"], "models": v["models"], "base_url": v["base_url"]}
+                          for k, v in connections.PROVIDERS.items()]}
+
+
+class ConnectionIn(BaseModel):
+    project: str
+    name: str
+    provider: str
+    api_key: str = ""
+    default_model: str = ""
+    base_url: str = ""
+    by: str
+
+
+@app.post("/api/connections")
+def connection_create(body: ConnectionIn, c=Depends(conn)):
+    _proj(c, body.project)
+    return _cx(connections.create, c, body.project, body.name, body.provider, body.api_key, body.default_model, body.base_url,
+               need(body.by))
+
+
+class ConnTestIn(BaseModel):
+    model: Optional[str] = None
+
+
+@app.post("/api/connections/{cid}/test")
+async def connection_test(cid: str, body: ConnTestIn):
+    def go():
+        c = db.connect()
+        try:
+            return _cx(connections.test, c, cid, body.model)
+        finally:
+            c.close()
+    return await run_in_threadpool(go)
+
+
+@app.post("/api/connections/{cid}/delete")
+def connection_delete(cid: str, body: ByIn, c=Depends(conn)):
+    return _cx(connections.delete, c, cid, need(body.by))
+
+
+class UploadIn(BaseModel):
+    project: str
+    text: str
+    filename: str = ""
+    name: str = ""
+    dataset_id: Optional[str] = None
+    by: str
+
+
+@app.post("/api/datasets/upload")
+def dataset_upload(body: UploadIn, c=Depends(conn)):
+    _proj(c, body.project)
+    return _cx(connections.upload_dataset, c, body.project, body.text, body.filename, body.name, body.dataset_id, need(body.by))
+
+
+class ModelRunIn(BaseModel):
+    project: str
+    dataset_id: str
+    connection_id: str
+    model: str = ""
+    system: Optional[str] = None
+    template: str = ""
+    evaluators: Optional[list] = None
+    judge: bool = True
+    max_items: Optional[int] = None
+    name: str = ""
+    by: str
+
+
+@app.post("/api/model-runs")
+def model_run_start(body: ModelRunIn, c=Depends(conn)):
+    _proj(c, body.project)
+    sid = sandbox.current_id()
+    if sandbox.ENABLED and sid and not sandbox.allow_llm(sid):
+        raise HTTPException(429, "Too many runs in a minute in the demo - wait a moment.")
+    return _cx(connections.start_run, c, body.project, body.dataset_id, body.connection_id, body.model, need(body.by),
+               system=body.system, template=body.template or None, names=body.evaluators, judge=body.judge,
+               max_items=body.max_items, name=body.name or None)
+
+
+@app.get("/api/model-runs")
+def model_run_list(project: str, c=Depends(conn)):
+    return connections.runs(c, project)
+
+
+@app.get("/api/model-runs/{rid}")
+def model_run_get(rid: str, c=Depends(conn)):
+    return _cx(connections.run_status, c, rid)
 
 
 @app.post("/api/lab/run")
