@@ -53,7 +53,7 @@ python -m pytest -q tests       # 42 tests incl. 18 Lumen Cloud flows, fake Open
                                 # real OpenTelemetry exporter (pip install openai anthropic google-genai opentelemetry-sdk
                                 # opentelemetry-exporter-otlp-proto-http to run those; they are skipped otherwise)
 ```
-First start seeds a demo tenant ("Support Copilot") with 24 h of synthetic traffic and runs the ops agent once.
+First start seeds a demo project with 24 h of synthetic traffic and runs the ops agent once.
 Delete `data/lumen.db` to start over. Type your name in **Signed in as**, because every decision is signed.
 
 ## What the demo shows

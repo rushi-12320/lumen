@@ -103,7 +103,7 @@ teams share an instance, add: SSO (OIDC) with per-user roles, Postgres instead o
 instances (or projects with access control) per customer, and a security review. For regulated
 customers, the better model is that **each customer runs this same kit inside their own network**.
 
-The first start loads the demo project ("Support Copilot") with synthetic traffic. Keep it for a public
+The first start loads the demo project ("Demo project") with synthetic traffic. Keep it for a public
 demo; for a real team, use "My new project" or create your own.
 
 ## Public demo on Render (working, not read-only)

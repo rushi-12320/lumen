@@ -1,4 +1,4 @@
-"""Demo tenant 'Support Copilot': 24 h of realistic LLM traffic with planted problems, plus prompts, a golden
+"""Demo project: 24 h of realistic LLM traffic with planted problems, plus prompts, a golden
 dataset, experiments and alert rules. All data is synthetic (a fictional SaaS help-desk assistant)."""
 import json
 import random
@@ -158,7 +158,7 @@ def seed_demo(conn):
     pid = "PRJ-SUPPORT"
     with tx(conn):
         ledger.append(conn, "GENESIS", "system", "ledger", {"note": "Lumen audit ledger created"})
-        conn.execute("INSERT INTO projects VALUES(?,?,?,?)", (pid, "Support Copilot (demo)", now_iso(), "{}"))
+        conn.execute("INSERT INTO projects VALUES(?,?,?,?)", (pid, "Demo project", now_iso(), "{}"))
         conn.execute("INSERT INTO projects VALUES(?,?,?,?)", ("PRJ-EMPTY", "My new project", now_iso(), "{}"))
         for i, (name, metric, op, thr, win, flt, sev) in enumerate(RULES):
             conn.execute("INSERT INTO alert_rules VALUES(?,?,?,?,?,?,?,?,?,1,?,?)",
