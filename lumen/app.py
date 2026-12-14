@@ -922,6 +922,17 @@ async def connection_test(cid: str, body: ConnTestIn):
     return await run_in_threadpool(go)
 
 
+@app.get("/api/connections/{cid}/models")
+async def connection_models(cid: str):
+    def go():
+        c = db.connect()
+        try:
+            return _cx(connections.models_for, c, cid)
+        finally:
+            c.close()
+    return await run_in_threadpool(go)
+
+
 class ConnDeleteIn(BaseModel):
     by: str
 

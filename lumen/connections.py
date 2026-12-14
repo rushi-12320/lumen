@@ -32,7 +32,7 @@ PROVIDERS = {
     "anthropic": {"label": "Anthropic (Claude)", "base_url": "https://api.anthropic.com",
                   "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]},
     "groq": {"label": "Groq (free tier)", "base_url": "https://api.groq.com/openai/v1",
-             "models": ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]},
+             "models": []},   # chosen from the key's live model list (Groq retires model names often)
     "openrouter": {"label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1", "models": []},
     "gemini": {"label": "Google Gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "models": []},
     "openai_compatible": {"label": "Other OpenAI-compatible endpoint (Together, Mistral, vLLM, Ollama…)",
@@ -72,7 +72,7 @@ CONTEXT_COLS = ("context", "contexts", "document", "documents", "passage", "sour
 
 
 class CallError(Exception):
-    pass
+    model_missing = False   # the provider says the model does not exist or was retired
 
 
 def public_server():
@@ -140,7 +140,11 @@ _opener = urllib.request.build_opener(_NoRedirect)
 
 
 def _post(url, headers, body, timeout):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+    return _request(url, headers, body, timeout, "POST")
+
+
+def _request(url, headers, body, timeout, method):
+    req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, method=method,
                                  headers={"Content-Type": "application/json", "User-Agent": "lumen", **headers})
     try:
         with _opener.open(req, timeout=timeout) as r:
@@ -154,7 +158,12 @@ def _post(url, headers, body, timeout):
             msg = None
         hint = {401: "the API key was rejected", 403: "the key has no access to this model", 404: "unknown model or endpoint",
                 429: "rate limited or out of credit"}.get(e.code, "")
-        raise CallError(f"HTTP {e.code}{': ' + hint if hint else ''}{' - ' + str(msg)[:300] if msg else ''}")
+        err = CallError(f"HTTP {e.code}{': ' + hint if hint else ''}{' - ' + str(msg)[:300] if msg else ''}")
+        low = (str(msg) or "").lower()
+        err.model_missing = e.code in (400, 404) and "model" in low and any(
+            w in low for w in ("does not exist", "not found", "decommission", "no longer", "not supported", "invalid model",
+                               "unknown model", "not available", "deprecated"))
+        raise err
     except (urllib.error.URLError, OSError) as e:
         raise CallError(f"could not reach the endpoint: {getattr(e, 'reason', e)}")
     except ValueError:
@@ -194,23 +203,38 @@ def create(conn, project_id, name, provider, api_key, default_model, base_url, b
         raise ValueError("paste your API key")
     if len(api_key) > 500 or any(ch.isspace() for ch in api_key):
         raise ValueError("that does not look like an API key")
-    if not default_model:
-        default_model = (PROVIDERS[provider]["models"] or [""])[0]
-    if not default_model:
-        raise ValueError(f"type the model name for {PROVIDERS[provider]['label']} (copy it from the provider's models page)")
     url = PROVIDERS[provider]["base_url"] if provider != "openai_compatible" else check_url((base_url or "").strip())
     if one(conn, "SELECT COUNT(*) n FROM llm_connections WHERE project_id=?", (project_id,))["n"] >= MAX_CONNECTIONS:
         raise ValueError(f"at most {MAX_CONNECTIONS} connections per project")
     if one(conn, "SELECT 1 x FROM llm_connections WHERE project_id=? AND name=?", (project_id, name)):
         raise ValueError("a connection with that name exists")
+    # Ask the provider which models this key can use: model names get retired and renamed, so a typed or suggested
+    # name may no longer exist. Listing is best effort - Test and Run still report a wrong key or model.
+    note, ids = None, []
+    try:
+        ids = list_models({"provider": provider, "base_url": url, "api_key": api_key}, timeout=10)
+    except (CallError, ValueError):
+        pass
+    if not default_model:   # the provider's suggested default, when this key has it
+        default_model = next((m for m in PROVIDERS[provider]["models"] if not ids or m in ids), "")
+    if ids and default_model not in ids:
+        new = pick_model(ids, default_model or None)
+        if default_model:
+            note = f"{default_model} is not offered for this key; using {new}. You can choose another model in the Run step."
+        default_model = new
+    if not default_model:
+        default_model = (PROVIDERS[provider]["models"] or [""])[0]
+    if not default_model:
+        raise ValueError(f"type the model name for {PROVIDERS[provider]['label']} (copy it from the provider's models page)")
     cid = "LLM-" + uuid.uuid4().hex[:8].upper()
     with tx(conn):
         conn.execute("INSERT INTO llm_connections VALUES(?,?,?,?,?,?,?,?,?)",
                      (cid, project_id, name, provider, url, api_key, default_model, now_iso(), by))
         ledger.append(conn, "LLM_CONNECTION_ADDED", f"human:{by}", cid, {"project": project_id, "provider": provider,
                                                                          "endpoint": url, "model": default_model})
-    return _mask(get(conn, cid))
-
+    out = _mask(get(conn, cid))
+    out["note"], out["models_available"] = note, len(ids)
+    return out
 
 def delete(conn, cid, by):
     c = get(conn, cid)
@@ -253,11 +277,82 @@ def call(c, model, user, system=None, max_tokens=1024, temperature=None, timeout
             "latency_ms": round((time.monotonic() - started) * 1000, 1)}
 
 
+NOT_CHAT = ("whisper", "tts", "embed", "guard", "moderation", "dall-e", "image", "audio", "transcribe", "rerank",
+            "playai", "speech", "realtime", "search", "computer-use", "orpheus", "safeguard")
+PREFER = ("instant", "mini", "flash", "haiku", "8b", "small", "lite", "scout")
+
+
+def list_models(c, timeout=15):
+    """The chat models this key can use, as the provider lists them (GET /models)."""
+    if c["provider"] == "anthropic":
+        j = _request(c["base_url"].rstrip("/") + "/v1/models?limit=100",
+                     {"x-api-key": c["api_key"], "anthropic-version": ANTHROPIC_VERSION}, None, timeout, "GET")
+    else:
+        url = c["base_url"] if c["provider"] == "openai" else check_url(c["base_url"])
+        j = _request(url.rstrip("/") + "/models", {"Authorization": f"Bearer {c['api_key']}"} if c["api_key"] else {},
+                     None, timeout, "GET")
+    data = j.get("data") if isinstance(j, dict) else j
+    ids = []
+    for m in data or []:
+        mid = (m.get("id") or m.get("name") or "") if isinstance(m, dict) else str(m)
+        mid = mid.split("models/", 1)[-1] if mid.startswith("models/") else mid
+        if mid and not any(w in mid.lower() for w in NOT_CHAT) and (not isinstance(m, dict) or m.get("active", True) is not False):
+            ids.append(mid)
+    return sorted(dict.fromkeys(ids))
+
+
+def pick_model(ids, wanted=None):
+    """`wanted` if the provider has it, else the cheapest-looking general chat model."""
+    if not ids:
+        return wanted
+    if wanted in ids:
+        return wanted
+    base = (wanted or "").split("/")[-1].lower()
+    close = [m for m in ids if base and (base in m.lower() or m.lower() in base)]
+    if close:
+        return close[0]
+    for word in PREFER:
+        hit = [m for m in ids if word in m.lower()]
+        if hit:
+            return sorted(hit, key=len)[0]
+    return ids[0]
+
+
+def call_resolved(conn, c, model, *a, **k):
+    """call(), but when the provider says the model does not exist (renamed or retired), switch to one it does have,
+    remember it as the connection's default, and retry once. Returns (result, note or None)."""
+    model = (model or c["default_model"] or "").strip()
+    try:
+        return call(c, model, *a, **k), None
+    except CallError as e:
+        if not e.model_missing:
+            raise
+        try:
+            ids = list_models(c)
+        except CallError:
+            raise e
+        new = pick_model(ids, model)
+        if not new or new == model:
+            raise e
+        with tx(conn):
+            conn.execute("UPDATE llm_connections SET default_model=? WHERE id=?", (new, c["id"]))
+        c = {**c, "default_model": new}
+        return call(c, new, *a, **k), f"{model} is not available on {PROVIDERS[c['provider']]['label'].split(' (')[0]}; used {new} instead"
+
+
+def models_for(conn, cid):
+    c = get(conn, cid)
+    try:
+        return {"ok": True, "models": list_models(c), "default": c["default_model"]}
+    except CallError as e:
+        return {"ok": False, "models": [], "default": c["default_model"], "reason": str(e)}
+
+
 def test(conn, cid, model=None):
     c = get(conn, cid)
     try:
-        r = call(c, model, "Reply with the single word OK.", max_tokens=16, timeout=30)
-        return {"ok": True, "model": r["model"], "answer": r["text"][:200], "latency_ms": r["latency_ms"]}
+        r, note = call_resolved(conn, c, model, "Reply with the single word OK.", max_tokens=16, timeout=30)
+        return {"ok": True, "model": r["model"], "answer": r["text"][:200], "latency_ms": r["latency_ms"], "note": note}
     except CallError as e:
         return {"ok": False, "reason": str(e)}
 
@@ -359,7 +454,7 @@ def _run_row(r):
 def runs(conn, project_id, limit=20):
     out = []
     for r in rows(conn, "SELECT m.*, e.summary exp_summary FROM model_runs m LEFT JOIN experiments e ON e.id=m.experiment_id "
-                        "WHERE m.project_id=? ORDER BY m.created_at DESC LIMIT ?", (project_id, limit)):
+                        "WHERE m.project_id=? ORDER BY m.created_at DESC, m.rowid DESC LIMIT ?", (project_id, limit)):
         s = jl(r.pop("exp_summary"), {}) or {}
         r = _run_row(r)
         r["summary"] = {"pass_rate": s.get("pass_rate"), "cost_total": s.get("cost_total")}
@@ -427,6 +522,17 @@ def _do_run(conn, rid):
     r = one(conn, "SELECT * FROM model_runs WHERE id=?", (rid,))
     p = jl(r["params"], {})
     c = get(conn, r["connection_id"])
+    # one tiny call first: a wrong key fails fast, and a retired model is swapped for one the provider has
+    _, note = call_resolved(conn, c, r["model"], "Reply with the single word OK.", None, 8, timeout=30)
+    if note:
+        new = get(conn, c["id"])["default_model"]
+        p["note"] = note
+        if p.get("judge_model") == r["model"]:
+            p["judge_model"] = new
+        with tx(conn):
+            conn.execute("UPDATE model_runs SET model=?, name=?, params=? WHERE id=?",
+                         (new, r["name"].replace(r["model"], new), json.dumps(p), rid))
+        r = one(conn, "SELECT * FROM model_runs WHERE id=?", (rid,))
     items = rows(conn, "SELECT * FROM dataset_items WHERE dataset_id=? ORDER BY created_at, id LIMIT ?", (r["dataset_id"], r["total"]))
     prices = ingest.pricing(conn)
     outs, errors, first_error, traces = {}, 0, None, []

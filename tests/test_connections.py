@@ -19,15 +19,31 @@ from lumen.app import app  # noqa: E402
 PID = "PRJ-SUPPORT"
 SECRET = "sk-test-SECRETKEY-1234567890"
 SEEN = []
+MODELS = ["fake-1", "fake-2-instant", "whisper-large-v3", "claude-opus-5-5"]
 
 
 class Fake(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _json(self, code, obj):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(obj).encode())
+
+    def do_GET(self):
+        SEEN.append({"path": self.path, "headers": dict(self.headers), "body": None})
+        if self.headers.get("Authorization") == "Bearer bad" or self.headers.get("X-Api-Key") == "bad":
+            return self._json(401, {"error": {"message": "Incorrect API key"}})
+        self._json(200, {"object": "list", "data": [{"id": m} for m in MODELS]})
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         SEEN.append({"path": self.path, "headers": dict(self.headers), "body": body})
+        if body.get("model") not in MODELS:   # like Groq for a retired model
+            return self._json(404, {"error": {"message": f"The model `{body.get('model')}` does not exist or you do not have access to it.",
+                                              "code": "model_not_found"}})
         if self.headers.get("Authorization") == "Bearer bad" or self.headers.get("X-Api-Key") == "bad":
             self.send_response(401)
             self.end_headers()
@@ -122,16 +138,38 @@ def test_endpoint_url_is_normalized():
     assert n("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions") == "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
-def test_provider_mixup_is_corrected(client):
+def test_provider_mixup_is_corrected(client, monkeypatch):
     g = connections.guess_provider
     assert g("openai", "gsk_abc", "https://api.groq.com/openai/v1/chat") == "groq"      # the exact form in the screenshot
     assert g("openai", "gsk_abc", "") == "groq"
     assert g("openai_compatible", "", "https://openrouter.ai/api/v1") == "openrouter"
     assert g("openai", "sk-abc", "https://api.together.xyz/v1") == "openai_compatible"
     assert g("openai", "sk-abc", "") == "openai" and g("anthropic", "sk-ant-x", "") == "anthropic"
+    monkeypatch.setattr(connections, "list_models", lambda c, timeout=15: ["llama-guard-x", "llama-z-versatile", "llama-y-instant"])
     r = client.post("/api/connections", json={"project": PID, "name": "Groq mixup", "provider": "openai", "api_key": "gsk_" + "x" * 40,
                                               "default_model": "gpt-4o-mini", "base_url": "https://api.groq.com/openai/v1/chat", "by": "t"}).json()
-    assert r["provider"] == "groq" and r["base_url"] == "https://api.groq.com/openai/v1" and r["default_model"] == "llama-3.1-8b-instant"
+    assert r["provider"] == "groq" and r["base_url"] == "https://api.groq.com/openai/v1" and r["default_model"] == "llama-y-instant"
+
+
+def test_retired_model_is_replaced(client, fake):
+    # on save: the provider's list does not have it -> the closest / cheapest chat model it does have
+    r = add_conn(client, name="Retired", base_url=fake + "/v1", default_model="llama-3.1-8b-instant").json()
+    assert r["default_model"] == "fake-2-instant" and "not offered" in r["note"]
+    assert client.get(f"/api/connections/{r['id']}/models").json()["models"] == ["claude-opus-5-5", "fake-1", "fake-2-instant"]
+    # a model retired after saving: Test and Run switch to an available one instead of failing
+    from lumen import db
+    c = db.connect()
+    with db.tx(c):
+        c.execute("UPDATE llm_connections SET default_model='old-model' WHERE id=?", (r["id"],))
+    c.close()
+    t = client.post(f"/api/connections/{r['id']}/test", json={}).json()
+    assert t["ok"] and t["model"] == "fake-2-instant" and "old-model is not available" in t["note"]
+    did = client.post("/api/datasets/upload", json={"project": PID, "text": "q\nhello\nworld\n", "filename": "r.csv", "by": "t"}).json()["dataset_id"]
+    run = client.post("/api/model-runs", json={"project": PID, "dataset_id": did, "connection_id": r["id"], "model": "old-model",
+                                               "by": "t", "judge": True}).json()
+    done = wait_run(client, run["id"])
+    assert done["status"] == "completed" and done["model"] == "fake-2-instant" and done["errors"] == 0 and done["judged"] == 2
+    assert "old-model" in done["params"]["note"] and done["params"]["judge_model"] == "fake-2-instant"
 
 
 def test_saved_bad_url_still_works(client, fake):
@@ -188,7 +226,7 @@ def test_model_run_end_to_end(client, fake):
     done = wait_run(client, r["id"])
     assert done["status"] == "completed", done
     assert done["done"] == 3 and done["errors"] == 0 and done["judged"] == 3
-    calls = SEEN[n0:]
+    calls = [c for c in SEEN[n0:] if c["body"] and "single word OK" not in c["body"]["messages"][-1]["content"]]   # skip the pre-flight check
     answers = [c for c in calls if "strict evaluator" not in c["body"]["messages"][-1]["content"]]
     assert len(answers) == 3 and len(calls) == 6
     first = next(c for c in answers if "reset" in c["body"]["messages"][-1]["content"])["body"]["messages"]

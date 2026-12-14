@@ -105,9 +105,10 @@ def run(conn, project_id, template, values=None, model="smart-model", prompt_nam
         except LookupError:
             raise ValueError("that model connection no longer exists")
         try:
-            res = connections.call(c, cmodel, redact(prompt, True)[0])
+            res, note = connections.call_resolved(conn, c, cmodel, redact(prompt, True)[0])
         except connections.CallError as e:
             raise ValueError(f"{c['name']}: {e}")
+        cmodel = res["model"]
         answer, live, config = res["text"], False, None
         generation = {"tokens_in": res["tokens_in"], "tokens_out": res["tokens_out"], "latency_ms": res["latency_ms"]}
         model_used = cmodel

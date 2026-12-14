@@ -1107,7 +1107,7 @@ V.connect = async (q) => {
     <div id="ures">${BYO.upload ? `<div class="find pass small mt">Added ${BYO.upload.added} questions. ${mapNote(BYO.upload.mapping)}</div>` : ""}</div></div>
    <div class="card"><h2><span class="stepn">3</span> Run</h2>
     <label class="fld">Model connection<select id="rconn">${conns.map(c => `<option value="${esc(c.id)}" data-model="${esc(c.default_model)}">${esc(c.name)}</option>`).join("") || "<option value=''>connect a model first</option>"}</select></label>
-    <label class="fld">Model<input id="rmodel" value="${esc((conns[0] || {}).default_model || "")}"></label>
+    <label class="fld">Model<select id="rmodelsel" style="display:none" aria-label="Available models"></select><input id="rmodel" value="${esc((conns[0] || {}).default_model || "")}"><span class="small muted" id="rmnote"></span></label>
     <label class="fld">Dataset<select id="rds">${dss.map(d => `<option value="${esc(d.id)}" ${d.id === pickDs ? "selected" : ""}>${esc(d.name)} (${d.items})</option>`).join("") || "<option value=''>upload a dataset first</option>"}</select></label>
     <label class="small"><input type="checkbox" id="rjudge" checked> Also let the model judge each answer (1–5) ${tip("?", "LLM-as-a-judge: the same model rates every answer for correctness against the question, context and expected answer. It doubles the number of calls.")}</label>
     <details class="mt"><summary class="small">Prompt and checks</summary>
@@ -1124,7 +1124,7 @@ V.connect = async (q) => {
   const prov = () => cx.providers.find(p => p.id === $("#cprov").value);
   const KEY_PREFIX = [["gsk_", "groq"], ["sk-or-", "openrouter"], ["sk-ant-", "anthropic"], ["AIza", "gemini"]];
   const HOSTS = { "api.groq.com": "groq", "openrouter.ai": "openrouter", "generativelanguage.googleapis.com": "gemini", "api.anthropic.com": "anthropic", "api.openai.com": "openai" };
-  const MODEL_HINT = { openai: "e.g. gpt-4o-mini", anthropic: "e.g. claude-haiku-5-5", groq: "e.g. llama-3.1-8b-instant", openrouter: "e.g. a model id ending in :free", gemini: "a current Gemini Flash model name", openai_compatible: "the model name your endpoint serves" };
+  const MODEL_HINT = { openai: "e.g. gpt-4o-mini", anthropic: "e.g. claude-haiku-5-5", groq: "leave empty: Lumen picks one your key can use", openrouter: "leave empty, or a model id ending in :free", gemini: "leave empty: Lumen picks one your key can use", openai_compatible: "the model name your endpoint serves" };
   const syncProv = () => {
     const p = prov(); $("#curlw").style.display = p.id === "openai_compatible" ? "" : "none";
     $("#cmodels").innerHTML = p.models.map(m => `<option value="${esc(m)}">`).join(""); $("#cmodel").value = p.models[0] || ""; $("#cmodel").placeholder = MODEL_HINT[p.id] || "model name";
@@ -1137,16 +1137,30 @@ V.connect = async (q) => {
   $("#curl").onchange = () => { try { switchTo(HOSTS[new URL($("#curl").value.trim()).hostname]); } catch { /* not a URL yet */ } };
   $("#cadd").onclick = async () => {
     const by = needName(); if (!by) return;
-    try { await api("/api/connections", { body: { project: P(), provider: $("#cprov").value, name: $("#cname").value || prov().label.split(" ")[0], api_key: $("#ckey").value, default_model: $("#cmodel").value, base_url: $("#curl").value, by } });
-      LAB.info = null; toast("Connection saved - press Test to check the key", "ok"); V.connect(q); } catch (e) { toast(e.message, "bad"); }
+    try { const saved = await api("/api/connections", { body: { project: P(), provider: $("#cprov").value, name: $("#cname").value || prov().label.split(" ")[0], api_key: $("#ckey").value, default_model: $("#cmodel").value, base_url: $("#curl").value, by } });
+      LAB.info = null; toast(saved.note || "Connection saved - press Test to check the key", "ok"); V.connect(q); } catch (e) { toast(e.message, "bad"); }
   };
   $$("[data-ctest]").forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Testing…";
-    try { const r = await api(`/api/connections/${b.dataset.ctest}/test`, { body: {} }); toast(r.ok ? `Works: ${r.model} answered "${r.answer}" in ${ms(r.latency_ms)}` : `Failed: ${r.reason}`, r.ok ? "ok" : "bad"); }
+    try { const r = await api(`/api/connections/${b.dataset.ctest}/test`, { body: {} }); toast(r.ok ? `Works: ${r.model} answered "${r.answer}" in ${ms(r.latency_ms)}${r.note ? ` (${r.note})` : ""}` : `Failed: ${r.reason}`, r.ok ? "ok" : "bad"); if (r.note) V.connect(q); }
     catch (e) { toast(e.message, "bad"); } b.disabled = false; b.textContent = "Test";
   });
   $$("[data-cdel]").forEach(b => b.onclick = async () => { const by = needName(); if (!by) return; if (!confirm("Remove this connection and its key?")) return; await api(`/api/connections/${b.dataset.cdel}/delete`, { body: { by } }).catch(e => toast(e.message, "bad")); V.connect(q); });
-  $("#rconn").onchange = () => { const o = $("#rconn").selectedOptions[0]; if (o) $("#rmodel").value = o.dataset.model || ""; };
+  const loadModels = async () => {
+    const id = $("#rconn").value; if (!id) return;
+    $("#rmnote").textContent = "Loading the models your key can use…";
+    try { const m = await api(`/api/connections/${id}/models`), cur = $("#rmodel").value, sel = $("#rmodelsel");
+      if (m.ok && m.models.length) {
+        const list = m.models.includes(cur) || !cur ? m.models : [cur, ...m.models];
+        sel.innerHTML = list.map(x => `<option value="${esc(x)}" ${x === cur ? "selected" : ""}>${esc(x)}${m.models.includes(x) ? "" : " (not offered for this key)"}</option>`).join("");
+        sel.style.display = ""; $("#rmodel").style.display = "none"; if (!cur) $("#rmodel").value = sel.value;
+        $("#rmnote").textContent = `${m.models.length} models available for this key`;
+      } else { sel.style.display = "none"; $("#rmodel").style.display = ""; $("#rmnote").textContent = m.ok ? "" : `Could not list models: ${m.reason}`; } }
+    catch (e) { $("#rmnote").textContent = ""; }
+  };
+  $("#rmodelsel").onchange = () => { $("#rmodel").value = $("#rmodelsel").value; };
+  $("#rconn").onchange = () => { const o = $("#rconn").selectedOptions[0]; if (o) $("#rmodel").value = o.dataset.model || ""; loadModels(); };
+  loadModels();
   $("#ugo").onclick = async () => {
     const f = $("#ufile").files[0]; if (!f) return toast("Choose a file first", "bad");
     try { const r = await uploadDataset(f, $("#uname").value); if (!r) return; BYO.upload = r; toast(`Uploaded ${r.added} questions`, "ok"); location.hash = `#/connect?dataset=${r.dataset_id}`; if (location.hash === `#/connect?dataset=${r.dataset_id}`) V.connect(new URLSearchParams(`dataset=${r.dataset_id}`)); }
@@ -1187,7 +1201,7 @@ function watchRun(id) {
     $("#rgo").disabled = false;
     if (r.status === "failed") { $("#rprog").innerHTML = `<div class="find fail small mt"><b>The run failed.</b> ${esc(r.error || "")}</div>`; return; }
     const e = await api(`/api/experiments/${r.experiment_id}`), s = e.summary || {}, j = (s.evaluators || {}).llm_judge;
-    $("#rprog").innerHTML = `<div class="find pass small mt"><b>Done.</b> ${r.done - r.errors} answers · pass rate <b>${pct((s.pass_rate || 0) * 100)}</b>${j ? ` · judge avg <b>${fmt(1 + 4 * j.mean, 1)}/5</b>` : ""} · cost ${usd(s.cost_total)} · avg ${ms(s.latency_avg_ms)}${r.error ? `<br><span class="bad-t">Some calls failed: ${esc(r.error)}</span>` : ""}
+    $("#rprog").innerHTML = `<div class="find pass small mt"><b>Done.</b> ${r.done - r.errors} answers · pass rate <b>${pct((s.pass_rate || 0) * 100)}</b>${j ? ` · judge avg <b>${fmt(1 + 4 * j.mean, 1)}/5</b>` : ""} · cost ${usd(s.cost_total)} · avg ${ms(s.latency_avg_ms)}${r.params && r.params.note ? `<br><span class="warn-t">Note: ${esc(r.params.note)}</span>` : ""}${r.error ? `<br><span class="bad-t">Some calls failed: ${esc(r.error)}</span>` : ""}
       <div class="row mt-s"><button class="btn sm primary" id="ropen">See every answer</button><a class="btn sm" href="#/traces?query=env:evaluation&hours=0">Traces</a><a class="btn sm" href="#/evals">Compare runs</a></div></div>`;
     $("#ropen").onclick = () => expDrawer(r.experiment_id);
     const rs = await api(`/api/model-runs?project=${P()}`); $("#rlist").innerHTML = runRows(rs); $$("[data-rexp]").forEach(b => b.onclick = () => expDrawer(b.dataset.rexp));
