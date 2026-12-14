@@ -88,6 +88,9 @@ Your app picks up the change because it reads `lumen.get_prompt("rag_answer")`.
 | Dashboards | Build charts from any metric (traces, latency p50/p95/p99, cost, tokens, errors, any check, any score) split by route, model, prompt version, user or status, over any Tracing search; save and share them (`lumen/dashboards.py`) |
 | Evaluators | Your own rules (contains / avoids words, pattern, length, JSON keys, latency, cost) on the traces a search matches. Test on recent traffic first; once created, every new matching trace is scored (`lumen/custom_evals.py`) |
 | Prompt playground | Edit a prompt, fill `{variables}`, run versions side by side, see the checks, latency and cost, save the winner as a new version (`lumen/promptlab.py`). Uses `LUMEN_DEMO_LLM_URL` (Ollama) when set, otherwise a sample model |
+| Score configs | Numeric (with a range), categorical (labels with values) and boolean scores. Scores whose name matches a config are checked against it, from the console and from `POST /v1/scores` (`lumen/annotation.py`) |
+| Annotation queues | Named queues of traces or whole sessions, each with its score configs and assignees; a one-item-at-a-time workspace with keys 1-9 and Ctrl+Enter; add items from Tracing or a trace |
+| Score analytics | Distribution and trend of any score; compare two (e.g. people vs an evaluator): matched traces, agreement, Cohen's kappa, Pearson correlation, confusion matrix, biggest disagreements |
 | Comments | Notes on any trace for your team; personal data masked before storage |
 | Scores & human review | People rate answers in a review queue; apps send feedback with `lumen_sdk.score(trace_id, "user_feedback", 1)` or `POST /v1/scores` |
 | Monitoring | Dashboards by route / model / prompt version / segment, alert rules, incidents with root-cause tables |
