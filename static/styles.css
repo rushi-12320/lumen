@@ -450,3 +450,15 @@ html[data-theme="light"] .hero h1 { letter-spacing: -.5px; }
 .lab-out { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; min-height: 60px; }
 .lab-ans { white-space: pre-wrap; background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; font-size: 13.5px; }
 @media (max-width: 1000px) { .dgrid, .labgrid { grid-template-columns: 1fr !important; } }
+.qw { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; align-items: start; }
+.qw-form { position: sticky; top: 8px; }
+.qf { padding: 10px 0; border-bottom: 1px solid var(--line2); } .qf:last-of-type { border-bottom: 0; }
+.mt-s { margin-top: 6px; } .wfull { width: 100%; }
+.cfg-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.chipbtn.on { background: var(--info-bg); border-color: var(--info); color: var(--text); font-weight: 600; }
+.chipbtn kbd { font-size: 10px; opacity: .6; }
+.cfg-num { width: 130px; }
+table.cm { width: auto; margin-top: 8px; } table.cm td, table.cm th { padding: 5px 12px; text-align: center; }
+.kpi .val.sm { font-size: 20px; }
+.grid.tight { gap: 8px; }
+@media (max-width: 1000px) { .qw { grid-template-columns: minmax(0, 1fr); } .qw-form { position: static; } }

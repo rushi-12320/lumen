@@ -7,7 +7,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import agents, approvals, cloud, db, evals, evaluators, events, explore, feedback, ingest, ledger, llm_gate, metrics, otlp, \
     playground, prompts, redteam, sandbox, sdkdist, simulator, topics, dashboards, custom_evals, promptlab, \
-    observations
+    observations, annotation
 from .guardrails import DEFAULT_POLICY, authorize, get_policy, set_policy
 
 STATIC = os.path.join(os.path.dirname(__file__), "..", "static")
@@ -378,7 +378,8 @@ def traces(request: Request, project: str, limit: int = 50, offset: int = 0, nam
         t["eval_failed"] = db.jl(t["eval_failed"], [])
         t["input"] = (t["input"] or "")[:160]
         t["output"] = (t["output"] or "")[:160]
-        t["scores"] = [{"name": s["name"], "value": s["value"], "source": s["source"]} for s in sc.get(t["id"], [])]
+        t["scores"] = [{"name": s["name"], "value": s["value"], "source": s["source"], "string_value": s.get("string_value"),
+                        "data_type": s.get("data_type")} for s in sc.get(t["id"], [])]
     return {"total": total, "items": items}
 
 
@@ -538,7 +539,8 @@ class ScoreIn(BaseModel):
     project: str
     trace_id: str
     name: str = "human_review"
-    value: float
+    value: Any = None             # a number; with a score config also a category label or true / false
+    config_id: Optional[str] = None
     comment: str = ""
     by: str
 
@@ -548,6 +550,141 @@ def score_add(body: ScoreIn, c=Depends(conn)):
     _proj(c, body.project)
     s = _nf(feedback.add_scores, c, body.project, [body.model_dump(exclude={"project", "by"})], "human", body.by)[0]
     return {"ok": True, **s}
+
+
+# ------------------------------------------------------------------ score configs, annotation queues, score analytics
+def _an(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except (annotation.NotFound, feedback.NotFound) as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class ScoreConfigIn(BaseModel):
+    project: str
+    name: str
+    data_type: str
+    min_value: Optional[float] = None
+    max_value: Optional[float] = None
+    categories: Optional[list] = None
+    description: str = ""
+    by: str
+
+
+class ArchiveIn(BaseModel):
+    project: str
+    archived: bool = True
+    by: str
+
+
+@app.get("/api/score-configs")
+def score_configs(project: str, c=Depends(conn)):
+    _proj(c, project)
+    return annotation.configs(c, project)
+
+
+@app.post("/api/score-configs")
+def score_config_create(body: ScoreConfigIn, c=Depends(conn)):
+    _proj(c, body.project)
+    return _an(annotation.create_config, c, body.project, body.model_dump(exclude={"project", "by"}), need(body.by))
+
+
+@app.post("/api/score-configs/{cid}/archive")
+def score_config_archive(cid: str, body: ArchiveIn, c=Depends(conn)):
+    return _an(annotation.set_archived, c, body.project, cid, body.archived, need(body.by))
+
+
+class QueueIn(BaseModel):
+    project: str
+    name: str
+    description: str = ""
+    config_ids: list = Field(default_factory=list)
+    assignees: list = Field(default_factory=list)
+    by: str
+
+
+class QueueItemsIn(BaseModel):
+    project: str
+    object_type: str = "trace"
+    ids: list = Field(default_factory=list)
+    by: str
+
+
+class QueueDoneIn(BaseModel):
+    project: str
+    values: dict = Field(default_factory=dict)
+    comment: str = ""
+    by: str
+
+
+class ProjectByIn(BaseModel):
+    project: str
+    by: str = ""
+
+
+@app.get("/api/queues")
+def queue_list(project: str, c=Depends(conn)):
+    _proj(c, project)
+    return {"queues": annotation.queues(c, project), "configs": annotation.configs(c, project, include_archived=False),
+            "default": feedback.queue_counts(c, project)}
+
+
+@app.post("/api/queues")
+def queue_create(body: QueueIn, c=Depends(conn)):
+    _proj(c, body.project)
+    return _an(annotation.create_queue, c, body.project, body.model_dump(exclude={"project", "by"}), need(body.by))
+
+
+@app.get("/api/queues/{qid}")
+def queue_get(qid: str, project: str, status: str = "pending", c=Depends(conn)):
+    q = _an(annotation.queue, c, project, qid)
+    return {**q, "items": annotation.items(c, project, qid, status)}
+
+
+@app.post("/api/queues/{qid}/delete")
+def queue_delete(qid: str, body: ProjectByIn, c=Depends(conn)):
+    return _an(annotation.delete_queue, c, body.project, qid, need(body.by))
+
+
+@app.post("/api/queues/{qid}/items")
+def queue_items_add(qid: str, body: QueueItemsIn, c=Depends(conn)):
+    return _an(annotation.add_items, c, body.project, qid, body.object_type, body.ids, need(body.by))
+
+
+@app.get("/api/queues/{qid}/next")
+def queue_next(qid: str, project: str, item: str = None, c=Depends(conn)):
+    return _an(annotation.item, c, project, qid, item)
+
+
+@app.post("/api/queues/{qid}/items/{iid}/complete")
+def queue_item_complete(qid: str, iid: str, body: QueueDoneIn, c=Depends(conn)):
+    r = _an(annotation.complete, c, body.project, qid, iid, body.values, body.comment, body.by)
+    events.publish("scores", project=body.project)
+    return r
+
+
+@app.post("/api/queues/{qid}/items/{iid}/skip")
+def queue_item_skip(qid: str, iid: str, body: ProjectByIn, c=Depends(conn)):
+    return _an(annotation.skip, c, body.project, qid, iid, body.by)
+
+
+@app.post("/api/queues/{qid}/items/{iid}/remove")
+def queue_item_remove(qid: str, iid: str, body: ProjectByIn, c=Depends(conn)):
+    return _an(annotation.remove, c, body.project, qid, iid, body.by)
+
+
+@app.get("/api/scores/keys")
+def score_keys(project: str, c=Depends(conn)):
+    _proj(c, project)
+    return annotation.score_keys(c, project)
+
+
+@app.get("/api/scores/analytics")
+def score_analytics(project: str, a: str, b: str = None, hours: float = None, c=Depends(conn)):
+    _proj(c, project)
+    return _an(annotation.analytics, c, project, a, b or None, hours)
 
 
 class ReviewIn(BaseModel):

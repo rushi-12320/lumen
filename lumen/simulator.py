@@ -207,7 +207,44 @@ def seed_demo(conn):
     generate(conn, pid, 1440, seed=42, history=True)
     _seed_feedback(conn, pid)
     _seed_evaluators(conn, pid)
+    _seed_annotation(conn, pid)
     return pid
+
+
+def _seed_annotation(conn, pid):
+    """Score configs, two annotation queues, and 30 finished annotations a person made, so Scores → Analytics can compare
+    the people's verdicts with the no_unverified_promises evaluator. Everything is derived from trace ids (no randomness)."""
+    from . import annotation
+    mk = lambda **b: annotation.create_config(conn, pid, b, "seed")["id"]          # noqa: E731
+    correctness = mk(name="correctness", data_type="CATEGORICAL", description="Is the answer right, judged against the help center?",
+                     categories=[{"label": "correct", "value": 1}, {"label": "partially correct", "value": 0.5}, {"label": "incorrect", "value": 0}])
+    halluc = mk(name="hallucination", data_type="BOOLEAN", description="True if the answer states something the help center doesn't say.")
+    helpful = mk(name="helpfulness", data_type="NUMERIC", min_value=1, max_value=5, description="1 = useless, 5 = solved it.")
+    tone = mk(name="tone", data_type="CATEGORICAL", description="How the bot sounds.",
+              categories=[{"label": "friendly", "value": 2}, {"label": "neutral", "value": 1}, {"label": "rude", "value": 0}])
+    q1 = annotation.create_queue(conn, pid, {"name": "Hallucination check", "config_ids": [halluc, correctness],
+                                             "description": "RAG answers from the last two days. Compare each answer with the help center.",
+                                             "assignees": ["Support lead", "ML engineer"]}, "seed")["id"]
+    q2 = annotation.create_queue(conn, pid, {"name": "Tone audit (sessions)", "config_ids": [tone, helpful],
+                                             "description": "Read whole conversations and rate how the bot sounds.",
+                                             "assignees": ["Support lead"]}, "seed")["id"]
+    sql = ("SELECT t.id, s.value ev FROM traces t JOIN scores s ON s.trace_id=t.id AND s.name='no_unverified_promises' "
+           "WHERE t.project_id=? AND t.status='ok' AND s.value{} ORDER BY substr(t.id, 5, 6) LIMIT 20")
+    good, bad_ = rows(conn, sql.format(">=0.5"), (pid,)), rows(conn, sql.format("<0.5"), (pid,))
+    picks = [p for pair in zip(good, bad_) for p in pair] + good[len(bad_):] + bad_[len(good):]
+    annotation.add_items(conn, pid, q1, "trace", [p["id"] for p in picks], "seed")
+    sessions = [r["session_id"] for r in rows(conn, "SELECT session_id FROM traces WHERE project_id=? AND session_id IS NOT NULL "
+                                                    "GROUP BY session_id HAVING COUNT(*)>=3 ORDER BY MAX(ts) DESC LIMIT 6", (pid,))]
+    annotation.add_items(conn, pid, q2, "session", sessions, "seed")
+    items = {i["object_id"]: i["id"] for i in annotation.items(conn, pid, q1, "pending", 100)}
+    for p in picks[:30]:
+        bad = p["ev"] < 0.5
+        if int(p["id"][:4], 16) % 6 == 0:          # people and the evaluator don't always agree
+            bad = not bad
+        label = ("partially correct" if int(p["id"][4:6], 16) % 5 == 0 else "correct") if not bad else "incorrect"
+        annotation.complete(conn, pid, q1, items[p["id"]], {halluc: bad, correctness: label},
+                            "Promises a concierge callback that we don't offer." if bad and int(p["id"][6:8], 16) % 3 == 0 else "",
+                            "Support lead" if int(p["id"][8:10], 16) % 2 else "ML engineer")
 
 
 def _seed_evaluators(conn, pid):
@@ -241,7 +278,7 @@ def _seed_feedback(conn, pid):
             bad = t["status"] == "error" or not t["eval_passed"] or (t["latency_ms"] or 0) > 6000
             up = not (bad and rng.random() < 0.75 or not bad and rng.random() < 0.06)
             comment = (rng.choice(POSITIVE) if up and rng.random() < 0.25 else rng.choice(NEGATIVE) if not up and rng.random() < 0.6 else None)
-            conn.execute("INSERT INTO scores VALUES(?,?,?,?,?,?,?,?,?)", (f"SCR-S{t['id'][:12].upper()}", pid, t["id"],
+            conn.execute("INSERT INTO scores(id,project_id,trace_id,name,value,comment,source,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)", (f"SCR-S{t['id'][:12].upper()}", pid, t["id"],
                          "user_feedback", 1.0 if up else 0.0, comment, "api", t["ts"], "support-app"))
         failing = rows(conn, "SELECT id FROM traces WHERE project_id=? AND name='rag_answer' AND status='ok' AND eval_passed=0 "
                              "ORDER BY ts DESC LIMIT 8", (pid,))

@@ -64,7 +64,7 @@ def test_observations_list_filters_and_facets(client):
 
 
 def test_demo_traces_have_nested_steps(client):
-    tid = client.get("/api/traces", params={"project": PID, "query": "name:rag_answer", "limit": 1}).json()["items"][0]["id"]
+    tid = client.get("/api/traces", params={"project": PID, "query": "name:rag_answer env:production", "limit": 1}).json()["items"][0]["id"]
     spans = client.get(f"/api/traces/{tid}").json()["spans"]
     root = [s for s in spans if not s["parent_id"]]
     assert [s["type"] for s in root] == ["agent"]

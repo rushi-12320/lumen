@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS guard_log(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TE
   target TEXT, decision TEXT, reasons TEXT, run_id TEXT);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS scores(id TEXT PRIMARY KEY, project_id TEXT, trace_id TEXT, name TEXT, value REAL, comment TEXT,
-  source TEXT, created_at TEXT, created_by TEXT);
+  source TEXT, created_at TEXT, created_by TEXT, data_type TEXT, string_value TEXT, config_id TEXT, queue_id TEXT);
 CREATE INDEX IF NOT EXISTS ix_scores_trace ON scores(project_id, trace_id);
 CREATE TABLE IF NOT EXISTS review_queue(project_id TEXT, trace_id TEXT, reason TEXT, added_at TEXT, added_by TEXT, status TEXT,
   done_by TEXT, done_at TEXT, PRIMARY KEY(project_id, trace_id));
@@ -84,7 +84,34 @@ CREATE TABLE IF NOT EXISTS evaluator_defs(id TEXT PRIMARY KEY, project_id TEXT, 
 CREATE TABLE IF NOT EXISTS comments(id TEXT PRIMARY KEY, project_id TEXT, trace_id TEXT, text TEXT, created_at TEXT, created_by TEXT);
 CREATE INDEX IF NOT EXISTS ix_comments_trace ON comments(project_id, trace_id);
 CREATE INDEX IF NOT EXISTS ix_scores_name ON scores(project_id, name);
+CREATE TABLE IF NOT EXISTS score_configs(id TEXT PRIMARY KEY, project_id TEXT, name TEXT, data_type TEXT, min_value REAL, max_value REAL,
+  categories TEXT, description TEXT, archived INTEGER DEFAULT 0, created_at TEXT, created_by TEXT, UNIQUE(project_id, name));
+CREATE TABLE IF NOT EXISTS annotation_queues(id TEXT PRIMARY KEY, project_id TEXT, name TEXT, description TEXT, config_ids TEXT,
+  assignees TEXT, created_at TEXT, created_by TEXT, UNIQUE(project_id, name));
+CREATE TABLE IF NOT EXISTS queue_items(id TEXT PRIMARY KEY, queue_id TEXT, project_id TEXT, object_type TEXT, object_id TEXT, status TEXT,
+  added_at TEXT, added_by TEXT, done_at TEXT, done_by TEXT, UNIQUE(queue_id, object_type, object_id));
+CREATE INDEX IF NOT EXISTS ix_queue_items ON queue_items(queue_id, status, added_at);
 """
+# columns added after a table first shipped: (table, column, type). connect() adds any that an older database lacks.
+MIGRATIONS = [("scores", "data_type", "TEXT"), ("scores", "string_value", "TEXT"), ("scores", "config_id", "TEXT"),
+              ("scores", "queue_id", "TEXT")]
+_migrated = set()
+
+
+def _migrate(conn):
+    if conn.lumen_path in _migrated:
+        return
+    have = {}
+    for table, col, typ in MIGRATIONS:
+        if table not in have:
+            have[table] = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if col not in have[table]:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            except sqlite3.OperationalError as e:          # another connection added it first
+                if "duplicate column" not in str(e):
+                    raise
+    _migrated.add(conn.lumen_path)
 
 
 def now_dt():
@@ -108,6 +135,7 @@ def connect(path=None):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
 
 

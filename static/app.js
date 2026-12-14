@@ -62,7 +62,7 @@ const NAV = [
   ["Start", [["welcome", "Welcome & tour", "★", "", "demo"], ["playground", "Try it", "✦"]]],
   ["Observe", [["", "Home", "◎"], ["dashboards", "Dashboards", "▦"], ["traces", "Tracing", "≡"], ["observations", "Observations", "⋮"], ["sessions", "Sessions", "☰"], ["users", "Users", "☺"], ["topics", "Topics", "◇"],
     ["monitors", "Alerts & Incidents", "⚑", "inc"]]],
-  ["Evaluate", [["review", "Human review", "✎", "rev"], ["scores", "Scores", "◆"], ["evaluators", "Evaluators", "✓"], ["evals", "Datasets & Experiments", "⊿"]]],
+  ["Evaluate", [["review", "Annotation queues", "✎", "rev"], ["scores", "Scores", "◆"], ["evaluators", "Evaluators", "✓"], ["evals", "Datasets & Experiments", "⊿"]]],
   ["Prompts", [["prompts", "Prompt management", "❏"], ["lab", "Prompt playground", "▷"]]],
   ["Agents", [["agents", "Ops Agent", "⟳"], ["approvals", "Approvals", "✓", "appr"]]],
   ["Govern", [["guardrails", "Guardrails", "⛨"], ["ledger", "Audit Ledger", "⛓"], ["settings", "Settings & Keys", "⚙"]]],
@@ -296,7 +296,8 @@ function histogramSvg(h) {
   [[0, "start"], [Math.floor(b.length / 2), "middle"], [b.length - 1, "end"]].forEach(([i, a]) => s += `<text x="${a === "start" ? L : a === "end" ? W - 2 : L + i * bw + bw / 2}" y="${H - 4}" text-anchor="${a}">${esc(clock(b[i].ts))}</text>`);
   return s + `</svg><div class="legend"><span><i style="background:#8b9dff"></i>traces</span><span><i style="background:#ef5b5b"></i>with problems</span><span>${h.bucket_min >= 60 ? span(h.bucket_min) : `${h.bucket_min} min`} per bar</span></div>`;
 }
-const scoreChips = ss => (ss || []).map(s => badge(`${s.name === "user_feedback" ? (s.value >= 0.5 ? "👍" : "👎") : s.name} ${s.name === "user_feedback" ? "" : fmt(s.value, 2)}`.trim(), s.value >= 0.5 ? "b-ok" : "b-bad")).join(" ");
+const scoreChips = ss => (ss || []).map(s => s.string_value && s.data_type === "CATEGORICAL" ? badge(`${s.name}: ${s.string_value}`, "b-info")
+  : badge(`${s.name === "user_feedback" ? (s.value >= 0.5 ? "👍" : "👎") : s.name} ${s.name === "user_feedback" ? "" : s.string_value || fmt(s.value, 2)}`.trim(), s.value >= 0.5 ? "b-ok" : "b-bad")).join(" ");
 
 V.traces = async (q) => {
   if (q.get("query") !== null) { XS.query = q.get("query"); XS.sel = {}; }
@@ -314,7 +315,7 @@ V.traces = async (q) => {
   <div class="xlay"><aside class="card facets" id="facets" aria-label="Filters"><div class="muted small">Loading filters…</div></aside>
     <div class="xmain"><div class="card" id="hist"></div>
       <div class="card mt"><div class="row xbulk"><span class="small muted" id="cnt"></span><span class="flex1"></span><span class="small muted" id="npick"></span>
-        <button type="button" class="btn sm" id="xreview" disabled>Send to review</button>${exportMenu("x-export")}<button type="button" class="btn sm" id="tick">+20 live traces</button></div>
+        ${queueMenu("xq-menu")}${exportMenu("x-export")}<button type="button" class="btn sm" id="tick">+20 live traces</button></div>
       <div class="tbl-wrap"><table class="xt"><thead><tr><th><input type="checkbox" id="xall" aria-label="Select all"></th><th>Time</th><th>Name</th><th>Model</th><th class="num">Latency</th><th class="num">Tokens</th><th class="num">Cost</th><th>Checks</th><th>Scores</th><th>Input</th></tr></thead><tbody id="rows"></tbody></table></div>
       <div class="row mt"><span class="flex1"></span><button class="btn sm" id="more">Load more</button></div></div></div></div>`;
   $("#xsort").value = XS.sort;
@@ -337,7 +338,7 @@ V.traces = async (q) => {
     $("#cnt").textContent = `${Math.min(offset + d.items.length, d.total).toLocaleString()} of ${d.total.toLocaleString()} traces`; $("#more").disabled = offset + d.items.length >= d.total;
     $$("[data-pick]").forEach(c => { c.onclick = e => e.stopPropagation(); c.onchange = () => { c.checked ? XS.picked.add(c.dataset.pick) : XS.picked.delete(c.dataset.pick); picked(); }; });
   };
-  const picked = () => { $("#npick").textContent = XS.picked.size ? `${XS.picked.size} selected` : ""; $("#xreview").disabled = !XS.picked.size; };
+  const picked = () => { $("#npick").textContent = XS.picked.size ? `${XS.picked.size} selected` : ""; };
   const reload = async () => {
     offset = 0; XS.picked.clear(); picked(); $("#xall").checked = false;
     $$("[data-preset]").forEach(b => b.classList.toggle("on", PRESETS[b.dataset.preset][1] === XS.query.trim()));
@@ -353,7 +354,7 @@ V.traces = async (q) => {
   $("#xsave").onclick = () => { const name = prompt("Name this view", XS.query || "My view"); if (!name) return; const v = myViews(); v.push({ name, query: XS.query, sel: XS.sel, hours: XS.hours, sort: XS.sort }); store.set("lumenViews", JSON.stringify(v.slice(-20))); toast("View saved in this browser", "ok"); V.traces(new URLSearchParams()); };
   $("#xmine").onchange = () => { const v = myViews()[$("#xmine").value]; if (!v) return; Object.assign(XS, { query: v.query, sel: v.sel || {}, hours: v.hours, sort: v.sort || "time" }); V.traces(new URLSearchParams()); };
   $("#xall").onchange = () => { $$("[data-pick]").forEach(c => { c.checked = $("#xall").checked; c.checked ? XS.picked.add(c.dataset.pick) : XS.picked.delete(c.dataset.pick); }); picked(); };
-  $("#xreview").onclick = async () => { const by = needName(); if (!by) return; try { const r = await api("/api/review", { body: { project: P(), trace_ids: [...XS.picked], reason: XS.query ? `Search: ${XS.query}` : "Picked on Tracing", by } }); toast(`${r.added} trace(s) added to the review queue`, "ok"); refreshStatus(); } catch (e) { toast(e.message, "bad"); } };
+  bindQueueMenu("xq-menu", () => [...XS.picked], "trace");
   $("#more").onclick = () => { offset += 50; load(true); };
   $("#tick").onclick = async () => { const r = await api("/api/sim/tick", { body: { project: P(), n: 20 } }); toast(`+${r.added} traces (current production prompts)`, "ok"); reload(); refreshStatus(); };
   bindExport("x-export", fmt => `/api/traces/export?${xParams({ fmt })}`);
@@ -522,7 +523,7 @@ function spanGraph(t, spans) {
 }
 async function traceDrawer(id) {
   try {
-    const [d, dss] = await Promise.all([api(`/api/traces/${encodeURIComponent(id)}`), TV.dss ? TV.dss : api(`/api/datasets?project=${P()}`).catch(() => [])]);
+    const [d, dss] = await Promise.all([api(`/api/traces/${encodeURIComponent(id)}`), TV.dss ? TV.dss : api(`/api/datasets?project=${P()}`).catch(() => []), scoreConfigs().catch(() => [])]);
     Object.assign(TV, { d, dss, node: TV.keepNode || (TV.d && TV.d.trace.id === id) ? TV.node : "__trace", keepNode: false });
     if (!($("#drawer").classList.contains("on") && $("#tv"))) openDrawer('<div id="tv"></div>', true);
     renderTV();
@@ -538,7 +539,7 @@ function renderTV() {
     <div class="tv ${TV.mode !== "tree" ? "wide" : ""}"><nav class="tv-tree" aria-label="Steps"><div class="seg mini tv-mode">${[["tree", "Tree"], ["timeline", "Timeline"], ["graph", "Agent graph"]].map(([k, l]) => `<button type="button" class="${TV.mode === k ? "on" : ""}" data-mode="${k}">${l}</button>`).join("")}</div>
       ${TV.mode === "timeline" ? spanTimeline(t, d.spans) : TV.mode === "graph" ? spanGraph(t, d.spans) : spanTree(t, d.spans)}</nav>
     <section class="tv-detail"><h2>${sp ? `${esc(sp.name)} ${badge(sp.type, "b-mute")}` : esc(t.name)}</h2>
-      <div class="row tv-actions"><button type="button" class="btn sm" id="tv-annot">✎ Annotate</button><button type="button" class="btn sm" id="tv-review" ${rev ? "disabled" : ""}>${rev ? "In the review queue" : "Send to review"}</button>
+      <div class="row tv-actions"><button type="button" class="btn sm" id="tv-annot">✎ Annotate</button><button type="button" class="btn sm" id="tv-review" ${rev ? "disabled" : ""}>${rev ? "In the review queue" : "Send to review"}</button>${queueMenu("tv-qm")}
         <select id="dsel" aria-label="Dataset">${(TV.dss || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select><button type="button" class="btn sm" id="todata">Add to dataset</button></div>
       <p class="small muted">${esc(when(t.ts))}${sp && sp.start_ms ? ` · starts at +${ms(sp.start_ms)}` : ""}</p>
       <div class="kvs">${chip("Latency", ms(sp ? sp.latency_ms : t.latency_ms))}${chip("Status", st(sp ? sp.status : t.status))}${chip("Model", mdl(sp ? sp.model : t.model))}
@@ -553,6 +554,7 @@ function renderTV() {
   $$("[data-mode]").forEach(b => b.onclick = () => { TV.mode = b.dataset.mode; renderTV(); });
   $$("[data-tab]").forEach(b => b.onclick = () => { TV.tab = b.dataset.tab; renderTV(); });
   $$("[data-fmt]").forEach(b => b.onclick = () => { TV.fmt = b.dataset.fmt; renderTV(); });
+  bindQueueMenu("tv-qm", () => [t.id], "trace");
   $("#tv-copy").onclick = () => copyText(t.id);
   $("#tv-prev").onclick = () => tvStep(-1); $("#tv-next").onclick = () => tvStep(1);
   $("#tv-annot").onclick = () => { TV.tab = "scores"; renderTV(); const c = $("#sc-comment"); if (c) c.focus(); };
@@ -570,17 +572,19 @@ function renderTVBody(sp) {
         <p class="small">${esc(META.metrics[c.metric] || c.metric)} was ${fmt(c.cause.window_value, 3)} for this group vs ${fmt(c.cause.others_value, 3)} for everything else; ${pct(c.cause.share * 100, 0)} of traffic. Confidence ${pct(c.cause.confidence * 100, 0)}.</p>
         ${c.incident ? `<p class="small">Incident: ${esc(c.incident.title)} ${st(c.incident.status)} · <a href="#/approvals">review the proposed fix →</a></p>` : ""}</div>`).join("")}`;
   } else if (TV.tab === "scores") {
-    el.innerHTML = `${d.scores.map(s => `<div class="find ${s.value >= 0.5 ? "pass" : "fail"}"><b>${esc(s.name)}</b> ${fmt(s.value, 2)} ${badge({ human: "person", eval: "evaluator" }[s.source] || "your app", "b-mute")} <span class="small muted">${esc(s.created_by)} · ${esc(when(s.created_at))}</span>${s.comment ? `<div class="small">${esc(s.comment)}</div>` : ""}</div>`).join("") || '<p class="muted small">No scores yet.</p>'}
-      <div class="card tight mt"><h3>Annotate</h3><div class="row"><select id="sc-name" aria-label="Score name"><option>human_review</option><option>correctness</option><option>helpfulness</option><option>tone</option></select>
-        <button type="button" class="btn good" data-sv="1">👍 Good</button><button type="button" class="btn danger" data-sv="0">👎 Bad</button>
-        <input id="sc-val" type="number" step="any" min="0" max="1" placeholder="or 0–1" style="width:90px" aria-label="Score value"></div>
-        <textarea id="sc-comment" class="mt" placeholder="Comment (optional): what is wrong, what the answer should say…"></textarea>
-        <button type="button" class="btn primary mt" id="sc-save">Save score</button></div>`;
-    const save = async v => { const by = needName(); if (!by) return; if (v === "" || Number.isNaN(Number(v))) return toast("Pick Good or Bad, or type a number", "bad");
-      try { const r = await api("/api/scores", { body: { project: P(), trace_id: t.id, name: $("#sc-name").value, value: Number(v), comment: $("#sc-comment").value, by } });
+    const cfgs = (CFG.list || []).filter(c => !c.archived);
+    el.innerHTML = `${d.scores.map(s => `<div class="find ${s.string_value !== null && s.string_value !== undefined && s.data_type === "CATEGORICAL" ? "" : s.value >= 0.5 ? "pass" : "fail"}"><b>${esc(s.name)}</b> ${s.string_value ? `<b>${esc(s.string_value)}</b>` : fmt(s.value, 2)} ${badge({ human: "person", eval: "evaluator" }[s.source] || "your app", "b-mute")}${s.queue_id ? ` ${badge("from a queue", "b-mute")}` : ""} <span class="small muted">${esc(s.created_by)} · ${esc(when(s.created_at))}</span>${s.comment ? `<div class="small">${esc(s.comment)}</div>` : ""}</div>`).join("") || '<p class="muted small">No scores yet.</p>'}
+      <div class="card tight mt"><h3>Annotate</h3>
+        <div class="qf"><b>human_review</b> <span class="small muted">quick verdict</span><div class="row mt-s"><button type="button" class="btn good" data-sv="1">👍 Good</button><button type="button" class="btn danger" data-sv="0">👎 Bad</button></div></div>
+        ${cfgs.map(c => `<div class="qf"><div class="row" style="justify-content:space-between"><b>${esc(c.name)}</b><span class="small muted">${cfgTypeLabel[c.data_type]}${c.data_type === "NUMERIC" ? ` ${esc(rangeText(c))}` : ""}</span></div><div class="row mt-s">${cfgInput(c, null)}${c.data_type === "NUMERIC" ? `<button type="button" class="btn sm" data-numsave="${esc(c.id)}">Save</button>` : ""}</div></div>`).join("")}
+        <textarea id="sc-comment" class="mt" placeholder="Comment (optional, saved with the next score you give): what is wrong, what the answer should say…"></textarea>
+        <p class="small muted">Each click saves a score. Add score types under <a href="#/scores?tab=configs">Scores → Configs</a>.</p></div>`;
+    const save = async (body) => { const by = needName(); if (!by) return;
+      try { const r = await api("/api/scores", { body: { project: P(), trace_id: t.id, comment: $("#sc-comment").value, by, ...body } });
         toast(r.reviewed ? "Saved, and marked reviewed" : "Score saved", "ok"); refreshStatus(); traceDrawer(t.id); } catch (e) { toast(e.message, "bad"); } };
-    $$("[data-sv]").forEach(b => b.onclick = () => save(b.dataset.sv));
-    $("#sc-save").onclick = () => save($("#sc-val").value);
+    $$("[data-sv]").forEach(b => b.onclick = () => save({ name: "human_review", value: Number(b.dataset.sv) }));
+    $$(".cfg-cats", el).forEach(g => $$("[data-cat]", g).forEach(b => b.onclick = () => save({ config_id: g.dataset.cfg, name: cfgs.find(c => c.id === g.dataset.cfg).name, value: b.dataset.cat })));
+    $$("[data-numsave]", el).forEach(b => b.onclick = () => { const i = $(`.cfg-num[data-cfg="${b.dataset.numsave}"]`, el); if (i.value === "") return toast("Type a number", "bad"); save({ config_id: b.dataset.numsave, name: cfgs.find(c => c.id === b.dataset.numsave).name, value: Number(i.value) }); });
   } else if (TV.tab === "comments") {
     const cs = d.comments || [];
     el.innerHTML = `${cs.map(x => `<div class="cmt"><div class="small"><b>${esc(x.created_by)}</b> <span class="muted">${esc(when(x.created_at))}</span></div><div>${esc(x.text)}</div></div>`).join("") || '<p class="muted small mt">No comments yet. Leave a note for your team: what went wrong, who is looking at it.</p>'}
@@ -685,12 +689,118 @@ V.topics = async (q) => {
     try { const r = await api("/api/review", { body: { project: P(), trace_ids: t.failing_traces, reason: `Topic: ${t.label}`, by } }); toast(`${r.added} failing answer(s) sent to Human review`, "ok"); refreshStatus(); } catch (e) { toast(e.message, "bad"); } });
 };
 
-/* ------------------------------------------------------------------ Human review (annotation queue) */
+/* ------------------------------------------------------------------ Score configs (shared by queues, the trace view and Scores) */
+const CFG = { list: null, queues: null };
+async function scoreConfigs(force) { if (!CFG.list || force) CFG.list = await api(`/api/score-configs?project=${P()}`); return CFG.list; }
+const rangeText = c => c.min_value !== null || c.max_value !== null ? `${c.min_value ?? "−∞"} – ${c.max_value ?? "∞"}` : "any number";
+const cfgTypeLabel = { NUMERIC: "number", CATEGORICAL: "categories", BOOLEAN: "true / false" };
+/* One input for one score config: number box, or one button per category. cur = the current label or number. */
+function cfgInput(c, cur) {
+  if (c.data_type === "NUMERIC") return `<input type="number" step="any" class="cfg-num" data-cfg="${esc(c.id)}" ${c.min_value !== null ? `min="${c.min_value}"` : ""} ${c.max_value !== null ? `max="${c.max_value}"` : ""} value="${cur ?? ""}" placeholder="${esc(rangeText(c))}" aria-label="${esc(c.name)}">`;
+  return `<span class="cfg-cats" data-cfg="${esc(c.id)}" role="group" aria-label="${esc(c.name)}">${(c.categories || []).map((k, j) => `<button type="button" class="chipbtn ${String(cur) === k.label ? "on" : ""}" data-cat="${esc(k.label)}" title="${j < 9 ? `key ${j + 1}` : ""}">${j < 9 ? `<kbd>${j + 1}</kbd> ` : ""}${esc(k.label)}</button>`).join("")}</span>`;
+}
+async function queueMenuFill(pop, idsFn, type = "trace") {
+  const d = CFG.queues || (CFG.queues = await api(`/api/queues?project=${P()}`));
+  pop.innerHTML = (type === "trace" ? `<button type="button" data-addq="default">Default review queue</button>` : "") +
+    d.queues.map(x => `<button type="button" data-addq="${esc(x.id)}">${esc(x.name)}</button>`).join("") + `<a class="small" href="#/review" style="padding:6px 10px">Manage queues →</a>`;
+  $$("[data-addq]", pop).forEach(b => b.onclick = async () => {
+    const ids = idsFn(); if (!ids.length) return toast("Select some rows first", "bad");
+    const by = needName(); if (!by) return;
+    try {
+      const r = b.dataset.addq === "default" ? await api("/api/review", { body: { project: P(), trace_ids: ids, reason: XS.query ? `Search: ${XS.query}` : "Added by hand", by } })
+        : await api(`/api/queues/${b.dataset.addq}/items`, { body: { project: P(), object_type: type, ids, by } });
+      toast(`${r.added} added to ${b.textContent}${r.already_queued ? ` (${r.already_queued} were already there)` : ""}`, "ok"); CFG.queues = null; refreshStatus();
+      pop.closest("details").open = false;
+    } catch (e) { toast(e.message, "bad"); }
+  });
+}
+const queueMenu = id => `<details class="menu" id="${id}"><summary class="btn sm">Add to queue ▾</summary><div class="menu-pop"><span class="small muted" style="padding:6px 10px">Loading…</span></div></details>`;
+function bindQueueMenu(id, idsFn, type) { const d = $(`#${id}`); if (d) d.ontoggle = () => d.open && queueMenuFill($(".menu-pop", d), idsFn, type); }
+
+/* ------------------------------------------------------------------ Annotation queues */
 V.review = async (q) => {
+  const qid = q.get("queue");
+  if (qid === "default") return legacyReview(q);
+  if (qid) return queueWork(qid, q);
+  const d = CFG.queues = await api(`/api/queues?project=${P()}`);
+  const cfgName = id => (d.configs.find(c => c.id === id) || {}).name;
+  view().innerHTML = `<h1>Annotation queues</h1><p class="sub">To-do lists for people. Each queue holds traces or whole conversations to score with a fixed set of score configs, one item after another, so ratings stay consistent and can be compared with your automatic evaluators (Scores → Analytics).</p>
+  <div class="row"><span class="small muted">Add items from Tracing (tick rows → Add to queue), from a trace, or from a session.</span><span class="flex1"></span><a class="btn" href="#/scores?tab=configs">Score configs</a><button type="button" class="btn primary" id="newq">+ New queue</button></div>
+  <div class="card mt tbl-wrap"><table><thead><tr><th>Queue</th><th>Scores people give</th><th>Assigned to</th><th class="num">To do</th><th class="num">Done</th><th></th></tr></thead><tbody>
+    <tr class="click" data-q="default"><td><b>Default review queue</b><div class="small muted">Quick 👍 / 👎 on answers sent from Tracing, Topics or a trace.</div></td><td>${badge("human_review", "b-mute")}</td><td class="small muted">anyone</td><td class="num">${d.default.pending}</td><td class="num">${d.default.done}</td><td class="nowrap"><a class="btn sm" href="#/review?queue=default">Open</a></td></tr>
+    ${d.queues.map(x => `<tr class="click" data-q="${esc(x.id)}"><td><b>${esc(x.name)}</b><div class="small muted">${esc(x.description || "")}</div></td><td>${x.config_ids.map(id => badge(cfgName(id) || id, "b-info")).join(" ")}</td>
+      <td class="small">${esc(x.assignees.join(", ") || "anyone")}</td><td class="num">${x.pending}</td><td class="num">${x.done}</td>
+      <td class="nowrap" data-nostop>${x.pending ? `<a class="btn sm primary" href="#/review?queue=${esc(x.id)}">Start annotating</a>` : `<a class="btn sm" href="#/review?queue=${esc(x.id)}&tab=done">See results</a>`} <button type="button" class="linkbtn" data-delq="${esc(x.id)}">Delete</button></td></tr>`).join("")}
+  </tbody></table></div>`;
+  $$("[data-q]").forEach(r => r.onclick = e => { if (e.target.closest("[data-nostop],a,button")) return; location.hash = `#/review?queue=${r.dataset.q}`; });
+  $$("[data-delq]").forEach(b => b.onclick = async () => { if (!confirm("Delete this queue and its items? Scores already given stay.")) return; const by = needName(); if (!by) return;
+    try { await api(`/api/queues/${b.dataset.delq}/delete`, { body: { project: P(), by } }); toast("Queue deleted", "ok"); V.review(q); } catch (e) { toast(e.message, "bad"); } });
+  $("#newq").onclick = () => {
+    if (!d.configs.length) return toast("Create a score config first (Scores → Configs)", "bad");
+    openDrawer(`<h2>New annotation queue</h2><label class="lbl">Name<input id="nq-name" placeholder="e.g. Weekly quality check"></label>
+      <label class="lbl">What should people look for? (optional)<textarea id="nq-desc" placeholder="Compare each answer with the help center…"></textarea></label>
+      <div class="lbl">Scores people give <span class="small muted">(pick at least one)</span></div>${d.configs.map(c => `<label class="fv"><input type="checkbox" data-nqc="${esc(c.id)}"><span><b>${esc(c.name)}</b> <span class="small muted">${cfgTypeLabel[c.data_type]}${c.categories ? `: ${c.categories.map(k => esc(k.label)).join(" / ")}` : c.data_type === "NUMERIC" ? `: ${esc(rangeText(c))}` : ""}</span></span></label>`).join("")}
+      <label class="lbl mt">Assigned to (optional, comma separated)<input id="nq-who" placeholder="e.g. Support lead, ML engineer"></label>
+      <button type="button" class="btn primary mt" id="nq-save">Create queue</button>`);
+    $("#nq-save").onclick = async () => { const by = needName(); if (!by) return;
+      try { await api("/api/queues", { body: { project: P(), name: $("#nq-name").value, description: $("#nq-desc").value, config_ids: $$("[data-nqc]").filter(x => x.checked).map(x => x.dataset.nqc), assignees: $("#nq-who").value.split(",").map(s => s.trim()).filter(Boolean), by } });
+        closeDrawer(); toast("Queue created. Add traces from Tracing.", "ok"); V.review(q); } catch (e) { toast(e.message, "bad"); } };
+  };
+};
+
+async function queueWork(qid, q) {
+  const tab = ["work", "items", "done"].includes(q.get("tab")) ? q.get("tab") : "work";
+  const nx = await api(`/api/queues/${qid}/next?project=${P()}${q.get("item") ? `&item=${encodeURIComponent(q.get("item"))}` : ""}`);
+  const Q = nx.queue, it = nx.item, total = Q.pending + Q.done;
+  let body = "";
+  if (tab !== "work") {
+    const d = await api(`/api/queues/${qid}?project=${P()}&status=${tab === "done" ? "done" : "pending"}`);
+    body = `<div class="card mt tbl-wrap"><table><thead><tr><th>Type</th><th>Item</th><th>Added</th>${tab === "done" ? "<th>Done by</th><th>When</th>" : "<th></th>"}</tr></thead><tbody>${d.items.map(i => `<tr class="click" data-qi="${esc(i.id)}"><td>${badge(i.object_type, "b-mute")}</td><td class="mono small">${esc(i.object_id)}</td><td class="small">${esc(when(i.added_at))}</td>${tab === "done" ? `<td class="small">${esc(i.done_by || "")}</td><td class="small">${esc(when(i.done_at))}</td>` : `<td><span class="small muted">open →</span></td>`}</tr>`).join("") || `<tr><td colspan="5" class="empty">${tab === "done" ? "Nothing annotated yet." : "Nothing left to do."}</td></tr>`}</tbody></table></div>
+      ${tab === "done" && Q.done ? `<p class="small mt"><a href="#/scores?tab=analytics&a=${encodeURIComponent(`${(Q.configs[0] || {}).name}|human`)}">See these scores in Analytics →</a></p>` : ""}`;
+  } else if (!it) {
+    body = `<div class="card mt empty"><b>All done.</b> Nothing left in this queue. Add more from Tracing (tick rows → Add to queue).</div>`;
+  } else {
+    const ex = {}; (it.existing || []).forEach(s => { if (!(s.name in ex)) ex[s.name] = s.string_value ?? s.value; });
+    const convo = it.traces.map(t => `<div class="msg me">${piiMark(t.input || "")}</div><div class="msg bot static">${t.status === "error" ? '<span class="bad-t">The request failed.</span>' : piiMark(t.output || "")}
+      <div class="small muted mt">${esc(t.name)} · ${mdl(t.model)} · ${ms(t.latency_ms)} · <a href="#" data-trace="${esc(t.id)}">open trace</a> ${(t.eval_failed || []).map(e => badge(e, "b-bad")).join(" ")}</div></div>`).join("");
+    body = `<div class="qw mt" id="qw"><div class="card"><div class="row" style="justify-content:space-between"><span>${badge(it.object_type, "b-info")} <span class="mono small">${esc(it.object_id)}</span></span><span class="small muted">item ${it.position} of ${Q.pending} to do</span></div>
+        <div class="convo mt">${convo || '<p class="muted">This item\'s traces are gone.</p>'}</div></div>
+      <aside class="card qw-form"><h2>Your scores</h2>${Q.configs.map(c => `<div class="qf"><div class="row" style="justify-content:space-between"><b>${esc(c.name)}</b><span class="small muted">${cfgTypeLabel[c.data_type]}${c.data_type === "NUMERIC" ? ` ${esc(rangeText(c))}` : ""}</span></div>${c.description ? `<div class="small muted">${esc(c.description)}</div>` : ""}<div class="mt-s">${cfgInput(c, ex[c.name])}</div></div>`).join("")}
+        <textarea id="qw-c" class="mt" placeholder="Comment (optional): why, what the answer should say…" aria-label="Comment"></textarea>
+        <button type="button" class="btn primary mt wfull" id="qw-done">Complete + next <kbd>Ctrl Enter</kbd></button>
+        <div class="row mt"><button type="button" class="btn sm" id="qw-skip">Skip for now</button><span class="flex1"></span><button type="button" class="linkbtn" id="qw-rm">Remove from queue</button></div>
+        <p class="small muted">Keys 1-9 pick a category in the first unanswered question. Scores are signed with your name.</p></aside></div>`;
+  }
+  view().innerHTML = `<p class="small"><a href="#/review">← All queues</a></p><h1>${esc(Q.name)}</h1>${Q.description ? `<p class="sub">${esc(Q.description)}</p>` : ""}
+    <div class="row"><span class="small muted">${Q.done} of ${total} done${Q.assignees.length ? ` · assigned to ${esc(Q.assignees.join(", "))}` : ""}</span><div class="bar" style="flex:1;max-width:320px"><span style="width:${total ? 100 * Q.done / total : 0}%;background:var(--ok)"></span></div></div>
+    <div class="row tabs2 mt">${[["work", "Annotate"], ["items", `To do (${Q.pending})`], ["done", `Done (${Q.done})`]].map(([k, l]) => `<a class="tab ${tab === k ? "on" : ""}" href="#/review?queue=${esc(qid)}${k === "work" ? "" : `&tab=${k}`}">${l}</a>`).join("")}</div>${body}`;
+  $$("[data-qi]").forEach(r => r.onclick = () => { location.hash = `#/review?queue=${qid}&item=${r.dataset.qi}`; });
+  if (tab !== "work" || !it) return;
+  const vals = {}; Q.configs.forEach(c => { const v = (it.existing || []).find(s => s.name === c.name); if (v) vals[c.id] = v.string_value ?? v.value; });
+  $$(".cfg-cats").forEach(g => $$("[data-cat]", g).forEach(b => b.onclick = () => { vals[g.dataset.cfg] = b.dataset.cat; $$("[data-cat]", g).forEach(x => x.classList.toggle("on", x === b)); }));
+  $$(".cfg-num").forEach(i => i.oninput = () => { vals[i.dataset.cfg] = i.value; });
+  const go = () => { location.hash = `#/review?queue=${qid}&r=${Date.now()}`; };
+  $("#qw-done").onclick = async () => { const by = needName(); if (!by) return;
+    try { await api(`/api/queues/${qid}/items/${it.id}/complete`, { body: { project: P(), values: vals, comment: $("#qw-c").value, by } }); toast("Saved", "ok"); refreshStatus(); go(); } catch (e) { toast(e.message, "bad"); } };
+  $("#qw-skip").onclick = async () => { await api(`/api/queues/${qid}/items/${it.id}/skip`, { body: { project: P(), by: me() } }); go(); };
+  $("#qw-rm").onclick = async () => { await api(`/api/queues/${qid}/items/${it.id}/remove`, { body: { project: P(), by: me() } }); toast("Removed from the queue", "ok"); go(); };
+  document.removeEventListener("keydown", V._qkey);
+  V._qkey = e => {
+    if (!$("#qw")) return document.removeEventListener("keydown", V._qkey);
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("#qw-done").click(); return; }
+    if (/^[1-9]$/.test(e.key) && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+      const g = $$(".cfg-cats").find(x => !(x.dataset.cfg in vals)) || $$(".cfg-cats")[0];
+      const b = g && $$("[data-cat]", g)[Number(e.key) - 1]; if (b) { e.preventDefault(); b.click(); }
+    }
+  };
+  document.addEventListener("keydown", V._qkey);
+}
+
+async function legacyReview(q) {
   const status = q.get("status") === "done" ? "done" : "pending";
   const d = await api(`/api/review?project=${P()}&status=${status}`);
-  view().innerHTML = `<h1>Human review</h1><p class="sub">Answers waiting for a person to judge them. Your rating becomes a score on the trace, and you can turn bad answers into dataset items for testing the next prompt.</p>
-  <div class="row tabs2"><a class="tab ${status === "pending" ? "on" : ""}" href="#/review">To review (${d.pending})</a><a class="tab ${status === "done" ? "on" : ""}" href="#/review?status=done">Reviewed (${d.done})</a>
+  view().innerHTML = `<p class="small"><a href="#/review">← All queues</a></p><h1>Default review queue</h1><p class="sub">Answers waiting for a person to judge them. Your rating becomes a score on the trace, and you can turn bad answers into dataset items for testing the next prompt.</p>
+  <div class="row tabs2"><a class="tab ${status === "pending" ? "on" : ""}" href="#/review?queue=default">To review (${d.pending})</a><a class="tab ${status === "done" ? "on" : ""}" href="#/review?queue=default&status=done">Reviewed (${d.done})</a>
     <span class="flex1"></span><span class="small muted">Add answers from Tracing, Topics or any trace. Keys: 1 = good, 2 = bad.</span></div>
   ${d.items.map((i, k) => `<div class="card mt rv ${k === 0 && status === "pending" ? "hl-soft" : ""}" data-rv="${esc(i.trace_id)}">
     <div class="row" style="justify-content:space-between"><div class="small muted">${esc(i.reason)} · ${esc(i.name)} · ${mdl(i.model)} · ${esc(when(i.ts))}${i.user_id ? ` · <a href="#" data-user="${esc(i.user_id)}">${esc(i.user_id)}</a>` : ""}</div><a href="#" data-trace="${esc(i.trace_id)}" class="small">Open trace</a></div>
@@ -702,21 +812,87 @@ V.review = async (q) => {
   $$("[data-rv]").forEach(card => {
     const tid = card.dataset.rv;
     $$("[data-rate]", card).forEach(b => b.onclick = async () => { const by = needName(); if (!by) return;
-      try { await api("/api/scores", { body: { project: P(), trace_id: tid, name: "human_review", value: Number(b.dataset.rate), comment: $(".rv-c", card).value, by } }); toast("Saved", "ok"); refreshStatus(); V.review(q); } catch (e) { toast(e.message, "bad"); } });
-    const sk = $("[data-skip]", card); if (sk) sk.onclick = async () => { await api(`/api/review/${encodeURIComponent(tid)}/remove`, { body: { project: P(), by: me() } }); refreshStatus(); V.review(q); };
+      try { await api("/api/scores", { body: { project: P(), trace_id: tid, name: "human_review", value: Number(b.dataset.rate), comment: $(".rv-c", card).value, by } }); toast("Saved", "ok"); refreshStatus(); legacyReview(q); } catch (e) { toast(e.message, "bad"); } });
+    const sk = $("[data-skip]", card); if (sk) sk.onclick = async () => { await api(`/api/review/${encodeURIComponent(tid)}/remove`, { body: { project: P(), by: me() } }); refreshStatus(); legacyReview(q); };
   });
-};
+}
 
 /* ------------------------------------------------------------------ Scores */
-V.scores = async () => {
+V.scores = async (q) => {
+  const tab = ["configs", "analytics"].includes(q.get("tab")) ? q.get("tab") : "overview";
+  const tabs = `<div class="row tabs2">${[["overview", "Overview"], ["configs", "Configs"], ["analytics", "Analytics"]].map(([k, l]) => `<a class="tab ${tab === k ? "on" : ""}" href="#/scores${k === "overview" ? "" : `?tab=${k}`}">${l}</a>`).join("")}</div>`;
+  const head = `<h1>Scores</h1><p class="sub">Every judgement attached to your traces: from people (annotation queues, the trace view), from your evaluators, and from your app (<code>lumen_sdk.score(trace_id, "user_feedback", 1)</code> or <code>POST /v1/scores</code>). Numbers, categories or true / false.</p>${tabs}`;
+  if (tab === "configs") return scoreConfigsView(head);
+  if (tab === "analytics") return scoreAnalyticsView(head, q);
   const d = await api(`/api/scores/summary?project=${P()}`);
-  view().innerHTML = `<h1>Scores</h1><p class="sub">Every number attached to your traces: ratings from people on Human review, and feedback your app sends with <code>lumen_sdk.score(trace_id, "user_feedback", 1)</code> or <code>POST /v1/scores</code>.</p>
+  view().innerHTML = `${head}
   <div class="grid g3">${d.names.map(n => `<div class="card"><div class="row" style="justify-content:space-between"><h2 class="mono">${esc(n.name)}</h2><a class="small" href="#/traces?query=${encodeURIComponent(`scores.${n.name}:<0.5`)}&hours=0">low ones →</a></div>
     <div class="kpi"><div class="val ${n.avg >= 0.8 ? "ok-t" : n.avg >= 0.5 ? "warn-t" : "bad-t"}">${fmt(n.avg, 2)}</div><div class="note">average of ${n.n} · ${n.low} below 0.5 · range ${fmt(n.min, 1)}–${fmt(n.max, 1)}</div></div>
     <div class="bar mt"><span style="width:${100 * (n.n - n.low) / n.n}%;background:var(--ok)"></span></div><p class="small muted">${n.human} from people · ${n.api} from your app · last ${esc(when(n.last))}</p></div>`).join("") || '<div class="card empty">No scores yet.</div>'}</div>
   <div class="card mt"><h2>Latest</h2><div class="tbl-wrap"><table><thead><tr><th>When</th><th>Score</th><th class="num">Value</th><th>From</th><th>Comment</th><th>Question</th></tr></thead><tbody>
-    ${d.recent.map(s => `<tr class="click" data-trace="${esc(s.trace_id)}"><td class="small nowrap">${esc(when(s.created_at))}</td><td class="mono">${esc(s.name)}</td><td class="num ${s.value >= 0.5 ? "ok-t" : "bad-t"}">${fmt(s.value, 2)}</td><td class="small">${s.source === "human" ? esc(s.created_by) : "your app"}</td><td class="small">${esc(s.comment || "")}</td><td class="small muted clip">${esc(s.input || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="empty">No scores yet.</td></tr>'}</tbody></table></div></div>`;
+    ${d.recent.map(s => `<tr class="click" data-trace="${esc(s.trace_id)}"><td class="small nowrap">${esc(when(s.created_at))}</td><td class="mono">${esc(s.name)}</td><td class="num ${s.data_type === "CATEGORICAL" ? "" : s.value >= 0.5 ? "ok-t" : "bad-t"}">${s.string_value ? esc(s.string_value) : fmt(s.value, 2)}</td><td class="small">${s.source === "human" ? esc(s.created_by) : s.source === "eval" ? "evaluator" : "your app"}</td><td class="small">${esc(s.comment || "")}</td><td class="small muted clip">${esc(s.input || "")}</td></tr>`).join("") || '<tr><td colspan="6" class="empty">No scores yet.</td></tr>'}</tbody></table></div></div>`;
 };
+
+async function scoreConfigsView(head) {
+  const cs = await scoreConfigs(true);
+  view().innerHTML = `${head}<div class="row"><span class="small muted">A config fixes what a score means, so every person and every API call uses it the same way. Scores with a config's name are checked against it.</span><span class="flex1"></span><button type="button" class="btn primary" id="newcfg">+ New score config</button></div>
+  <div class="card mt tbl-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Allowed values</th><th>Description</th><th>Status</th><th></th></tr></thead><tbody>
+  ${cs.map(c => `<tr><td class="mono"><b>${esc(c.name)}</b><div class="small muted">${esc(c.id)}</div></td><td>${badge(c.data_type.toLowerCase(), "b-info")}</td>
+    <td class="small">${c.categories ? c.categories.map(k => `${esc(k.label)} <span class="muted">= ${k.value}</span>`).join(" · ") : esc(rangeText(c))}</td><td class="small">${esc(c.description || "")}</td>
+    <td>${c.archived ? badge("archived", "b-mute") : badge("active", "b-ok")}</td><td><button type="button" class="linkbtn" data-arch="${esc(c.id)}" data-v="${c.archived ? 0 : 1}">${c.archived ? "Restore" : "Archive"}</button></td></tr>`).join("") || '<tr><td colspan="6" class="empty">No score configs yet.</td></tr>'}</tbody></table></div>
+  <div class="card mt"><h2>Send scores from your app</h2><pre class="txt">POST /v1/scores   (header X-Lumen-Key)
+{"trace_id": "…", "name": "correctness", "value": "partially correct"}      categorical: the label or its number
+{"trace_id": "…", "name": "hallucination", "value": false}                  boolean
+{"trace_id": "…", "name": "helpfulness", "value": 4, "comment": "…"}       numeric, checked against the range</pre></div>`;
+  $$("[data-arch]").forEach(b => b.onclick = async () => { const by = needName(); if (!by) return;
+    try { await api(`/api/score-configs/${b.dataset.arch}/archive`, { body: { project: P(), archived: b.dataset.v === "1", by } }); CFG.queues = null; scoreConfigsView(head); } catch (e) { toast(e.message, "bad"); } });
+  $("#newcfg").onclick = () => {
+    openDrawer(`<h2>New score config</h2><label class="lbl">Name<input id="nc-name" placeholder="e.g. correctness" class="mono"></label>
+      <label class="lbl">Type<select id="nc-type"><option value="CATEGORICAL">Categories (e.g. correct / partially / incorrect)</option><option value="BOOLEAN">True / false</option><option value="NUMERIC">Number (with an optional range)</option></select></label>
+      <div id="nc-more"></div><label class="lbl">Description (optional)<textarea id="nc-desc" placeholder="What does this score mean? How should people decide?"></textarea></label>
+      <button type="button" class="btn primary mt" id="nc-save">Create</button>`);
+    const more = () => { const t = $("#nc-type").value;
+      $("#nc-more").innerHTML = t === "NUMERIC" ? `<div class="row"><label class="lbl">Minimum<input id="nc-min" type="number" step="any" placeholder="none"></label><label class="lbl">Maximum<input id="nc-max" type="number" step="any" placeholder="none"></label></div>`
+        : t === "BOOLEAN" ? '<p class="small muted">Values: True (1) and False (0).</p>'
+        : `<div class="lbl">Categories <span class="small muted">label and the number it counts as</span></div><div id="nc-cats">${[["correct", 1], ["partially correct", 0.5], ["incorrect", 0]].map(([l, v]) => catRow(l, v)).join("")}</div><button type="button" class="linkbtn" id="nc-add">+ add a category</button>`;
+      if ($("#nc-add")) $("#nc-add").onclick = () => $("#nc-cats").insertAdjacentHTML("beforeend", catRow("", ""));
+    };
+    $("#nc-type").onchange = more; more();
+    $("#nc-save").onclick = async () => { const by = needName(); if (!by) return; const t = $("#nc-type").value;
+      const body = { project: P(), name: $("#nc-name").value.trim(), data_type: t, description: $("#nc-desc").value, by };
+      if (t === "NUMERIC") { body.min_value = $("#nc-min").value === "" ? null : Number($("#nc-min").value); body.max_value = $("#nc-max").value === "" ? null : Number($("#nc-max").value); }
+      if (t === "CATEGORICAL") body.categories = $$(".nc-cat").map(r => ({ label: $("input", r).value.trim(), value: $$("input", r)[1].value })).filter(c => c.label);
+      try { await api("/api/score-configs", { body }); closeDrawer(); toast("Score config created", "ok"); CFG.queues = null; scoreConfigsView(head); } catch (e) { toast(e.message, "bad"); } };
+  };
+}
+const catRow = (l, v) => `<div class="row nc-cat"><input placeholder="label" value="${esc(l)}" style="flex:1"><input type="number" step="any" placeholder="value" value="${v}" style="width:90px"></div>`;
+
+async function scoreAnalyticsView(head, q) {
+  const keys = await api(`/api/scores/keys?project=${P()}`);
+  const pick = (k, dflt) => keys.some(x => x.key === k) ? k : dflt;
+  const a = pick(q.get("a"), pick("correctness|human", (keys[0] || {}).key)), b = q.get("b") !== null ? pick(q.get("b"), "") : pick("no_unverified_promises|eval", "");
+  const hours = Number(q.get("hours") || 0);
+  const src = { human: "people", eval: "evaluator", api: "your app" };
+  const opt = (sel, none) => (none ? `<option value="">${none}</option>` : "") + keys.map(k => `<option value="${esc(k.key)}" ${k.key === sel ? "selected" : ""}>${esc(k.name)} · ${src[k.source] || k.source} (${k.n})</option>`).join("");
+  if (!keys.length) { view().innerHTML = `${head}<div class="card empty">No scores yet.</div>`; return; }
+  const d = await api(`/api/scores/analytics?${new URLSearchParams({ project: P(), a, ...(b ? { b } : {}), ...(hours ? { hours } : {}) })}`);
+  const dist = (x, color) => { const max = Math.max(1, ...x.distribution.map(r => r.n)); return `<div class="hbars">${x.distribution.map(r => `<div class="hb"><span class="hb-l" title="${esc(r.label)}">${esc(r.label ?? "–")}</span><span class="hb-t"><i style="width:${100 * r.n / max}%;background:${color}"></i></span><span class="hb-v">${r.n} · ${pct(100 * r.n / Math.max(1, x.n), 0)}</span></div>`).join("")}</div>`; };
+  const c = d.compare;
+  const kappaText = k => k === null || k === undefined ? "–" : k >= 0.8 ? "almost perfect agreement" : k >= 0.6 ? "substantial agreement" : k >= 0.4 ? "moderate agreement" : k >= 0.2 ? "fair agreement" : k > 0 ? "slight agreement" : "no better than chance";
+  view().innerHTML = `${head}<div class="card"><div class="row"><label class="lbl">Score<select id="an-a">${opt(a)}</select></label><label class="lbl">Compare with (optional)<select id="an-b">${opt(b, "— nothing —")}</select></label>
+      <label class="lbl">Time<select id="an-h">${[[0, "All time"], [24, "Last 24 h"], [168, "Last 7 days"]].map(([v, l]) => `<option value="${v}" ${hours === v ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+      <p class="small muted">Each trace counts once per score (its latest value). Compare a person's verdict with an evaluator to see whether the evaluator can be trusted.</p></div>
+    <div class="grid g2 mt"><div class="card"><h2>${esc(d.a.name)} <span class="small muted">${src[d.a.source] || d.a.source} · ${d.a.data_type.toLowerCase()}</span></h2>
+        <div class="kpi"><div class="val">${d.a.n}</div><div class="note">traces scored${d.a.mean !== null && d.a.mean !== undefined ? ` · average ${fmt(d.a.mean, 2)}` : ""}</div></div>${dist(d.a, "#7c6cf0")}</div>
+      ${c ? `<div class="card"><h2>${esc(c.b.name)} <span class="small muted">${src[c.b.source] || c.b.source} · ${c.b.data_type.toLowerCase()}</span></h2>
+        <div class="grid g3 tight">${[["Traces with both", c.matched], ["Agreement", c.agreement !== undefined && c.agreement !== null ? pct(c.agreement * 100, 0) : "–"], ["Cohen's kappa", c.kappa ?? "–"], ["Correlation (Pearson)", c.pearson ?? "–"], ["Mean difference", c.mean_abs_diff ?? "–"], ["Averages", c.mean_a !== undefined ? `${fmt(c.mean_a, 2)} vs ${fmt(c.mean_b, 2)}` : "–"]].map(([l, v]) => `<div class="kpi"><div class="val sm">${v}</div><div class="note">${l}</div></div>`).join("")}</div>
+        ${c.kappa !== undefined ? `<p class="small">Kappa ${c.kappa ?? "–"}: <b>${kappaText(c.kappa)}</b>${c.binarized ? " (compared as pass ≥ 0.5 / fail, because the two scores use different labels)" : ""}.</p>` : ""}
+        ${c.confusion && c.confusion.rows.length ? `<table class="cm"><thead><tr><th class="small muted">${esc(d.a.name)} ↓ / ${esc(c.b.name)} →</th>${c.confusion.cols.map(x => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${c.confusion.rows.map((r, i) => `<tr><th>${esc(r)}</th>${c.confusion.cells[i].map((n, j) => `<td class="num ${r === c.confusion.cols[j] ? "ok-t" : n ? "bad-t" : "muted"}">${n}</td>`).join("")}</tr>`).join("")}</tbody></table>` : ""}
+        ${c.disagreements.length ? `<p class="small mt"><b>${c.disagreements.length} biggest disagreements</b> (read these first): ${c.disagreements.slice(0, 10).map(t => `<a href="#" data-trace="${esc(t)}" class="mono">${esc(t.slice(0, 8))}</a>`).join(" · ")}</p>` : ""}</div>`
+      : `<div class="card"><h2>Over time</h2>${d.a.trend.length > 1 ? lineChart(d.a.trend.map(p => ({ ...p, ts: p.t.length > 10 ? `${p.t}:00:00Z` : `${p.t}T00:00:00Z` })), [{ key: "avg", name: "average", color: "#7c6cf0" }], { h: 180, fmtY: v => fmt(v, 2) }) : `<p class="muted small">All ${d.a.n} scores are from ${esc(d.a.trend[0] ? d.a.trend[0].t : "–")}. A trend shows once there are scores on more than one ${hours && hours <= 24 ? "hour" : "day"}.</p>`}</div>`}</div>`;
+  const go = () => { location.hash = `#/scores?${new URLSearchParams({ tab: "analytics", a: $("#an-a").value, b: $("#an-b").value, hours: $("#an-h").value })}`; };
+  ["#an-a", "#an-b", "#an-h"].forEach(s => $(s).onchange = go);
+}
 
 /* ------------------------------------------------------------------ Monitors */
 const DIM_LABEL = { prompt_version: "Prompt version", model: "Model", name: "Route", user_segment: "Customer segment" };
@@ -1446,7 +1622,7 @@ $("#theme").onclick = () => {
 };
 $("#operator").value = store.get("operator", "");
 $("#operator").oninput = e => store.set("operator", e.target.value.trim());
-$("#project").onchange = async e => { store.set("project", e.target.value); LAB.panels = null; await refreshStatus(); route(); };
+$("#project").onchange = async e => { store.set("project", e.target.value); LAB.panels = null; CFG.list = CFG.queues = null; await refreshStatus(); route(); };
 window.addEventListener("hashchange", route);
 async function demoBanner() {
   let d; try { d = await api("/api/demo"); } catch { return; }

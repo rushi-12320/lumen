@@ -239,7 +239,7 @@ def run(conn, project, eid, trace_ids=None, hours=None):
             v, why = judge(ev, t)
             passed += v
             sid = "SCR-E" + hashlib.sha1(f"{eid}:{t['id']}".encode()).hexdigest()[:12].upper()
-            conn.execute("INSERT OR REPLACE INTO scores VALUES(?,?,?,?,?,?,?,?,?)",
+            conn.execute("INSERT OR REPLACE INTO scores(id,project_id,trace_id,name,value,comment,source,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)",
                          (sid, project, t["id"], ev["name"], float(v), why, "eval", now, by))
         if trace_ids is None:
             ledger.append(conn, "EVALUATOR_RUN", by, project, {"evaluated": len(items), "passed": passed, "hours": hours})

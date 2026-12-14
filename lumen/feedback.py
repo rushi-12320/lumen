@@ -31,15 +31,45 @@ def _cut(v, n=TEXT_MAX):
 
 # ------------------------------------------------------------------ scores
 def _clean(conn, project_id, s, source):
+    """A score may follow a score config (by config_id, or because its name matches one): then its value is checked
+    against the config, and categorical / boolean scores keep their label in string_value."""
+    from . import annotation
+    if not isinstance(s, dict):
+        raise ValueError("each score must be an object")
+    cfg = None
+    if s.get("config_id"):
+        try:
+            cfg = annotation.config(conn, project_id, str(s["config_id"]))
+        except annotation.NotFound:
+            raise ValueError(f"score config {s['config_id']} not found") from None
+        s = {**s, "name": s.get("name") or cfg["name"]}
     name = str(s.get("name") or "").strip()
     if not NAME.match(name):
         raise ValueError("score name: 1-64 characters, letters, digits and _ . : -")
-    try:
-        value = float(s.get("value"))
-    except (TypeError, ValueError):
-        raise ValueError("score value must be a number") from None
-    if not math.isfinite(value) or abs(value) > 1e6:
-        raise ValueError("score value must be a finite number up to 1,000,000")
+    if cfg and cfg["name"] != name:
+        raise ValueError(f"score config {cfg['id']} is for {cfg['name']}, not {name}")
+    cfg = cfg or annotation.config_by_name(conn, project_id, name)
+    label, dtype = None, None
+    if cfg:
+        value, label = annotation.apply_config(cfg, s.get("value"), s.get("string_value"))
+        dtype = cfg["data_type"]
+    elif str(s.get("data_type") or "").upper() == "CATEGORICAL" and isinstance(s.get("value"), str):
+        value, label, dtype = None, s["value"].strip()[:60], "CATEGORICAL"       # a label with no number
+        if not label:
+            raise ValueError("a categorical score needs a label")
+    else:
+        v = s.get("value")
+        if isinstance(v, bool):
+            v, dtype, label = int(v), "BOOLEAN", "True" if v else "False"
+        try:
+            value = float(v)
+        except (TypeError, ValueError):
+            raise ValueError("score value must be a number") from None
+        if not math.isfinite(value) or abs(value) > 1e6:
+            raise ValueError("score value must be a finite number up to 1,000,000")
+        dtype = dtype or ("BOOLEAN" if str(s.get("data_type") or "").upper() == "BOOLEAN" and value in (0, 1) else "NUMERIC")
+        if dtype == "BOOLEAN" and label is None:
+            label = "True" if value else "False"
     tid = str(s.get("trace_id") or "").strip()[:200]
     if not tid:
         raise ValueError("trace_id required")
@@ -49,10 +79,10 @@ def _clean(conn, project_id, s, source):
     comment = str(s.get("comment") or "").strip()[:2000]
     if comment and get_policy(conn).get("redact_pii", True):
         comment = redact(comment)[0]
-    return tid, name, value, comment or None
+    return tid, name, value, comment or None, dtype, label, cfg["id"] if cfg else None
 
 
-def add_scores(conn, project_id, items, source, by):
+def add_scores(conn, project_id, items, source, by, queue_id=None):
     """-> list of {id, trace_id, reviewed}. All or nothing."""
     by = (by or "").strip()
     if not by:
@@ -60,14 +90,16 @@ def add_scores(conn, project_id, items, source, by):
     clean = [_clean(conn, project_id, s, source) for s in items]
     out, now = [], now_iso()
     with tx(conn):
-        for tid, name, value, comment in clean:
+        for tid, name, value, comment, dtype, label, cid in clean:
             sid = "SCR-" + uuid.uuid4().hex[:10].upper()
-            conn.execute("INSERT INTO scores VALUES(?,?,?,?,?,?,?,?,?)", (sid, project_id, tid, name, value, comment, source, now, by))
+            conn.execute("INSERT INTO scores(id,project_id,trace_id,name,value,comment,source,created_at,created_by,data_type,string_value,"
+                         "config_id,queue_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         (sid, project_id, tid, name, value, comment, source, now, by, dtype, label, cid, queue_id))
             reviewed = 0
             if source == "human":
                 reviewed = conn.execute("UPDATE review_queue SET status='done', done_by=?, done_at=? WHERE project_id=? AND trace_id=? "
                                         "AND status='pending'", (by, now, project_id, tid)).rowcount
-                ledger.append(conn, "HUMAN_SCORE", f"human:{by}", tid, {"score": sid, "name": name, "value": value})
+                ledger.append(conn, "HUMAN_SCORE", f"human:{by}", tid, {"score": sid, "name": name, "value": value, "label": label})
             out.append({"id": sid, "trace_id": tid, "reviewed": bool(reviewed)})
         if source != "human" and out:
             ledger.append(conn, "SCORES_INGESTED", f"api:{by}", project_id, {"count": len(out)})
