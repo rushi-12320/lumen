@@ -54,8 +54,10 @@ async def _otlp_loop():
             logging.getLogger("lumen.otlp").exception("could not store held traces")
 
 
-# In Lumen Cloud /docs is the website's documentation page, so FastAPI's own API explorer is switched off there.
-_API_DOCS = {} if not cloud.ENABLED else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+# /docs is Lumen's documentation page (static/docs.html, or the website's page in Lumen Cloud), so FastAPI's own
+# API explorer lives at /api-docs, and is switched off in Lumen Cloud.
+_API_DOCS = ({"docs_url": "/api-docs", "redoc_url": None} if not cloud.ENABLED
+             else {"docs_url": None, "redoc_url": None, "openapi_url": None})
 app = FastAPI(title="Lumen - LLM observability, evaluation & ops agent", version="1.0.0", lifespan=lifespan, **_API_DOCS)
 
 
@@ -1678,6 +1680,27 @@ if cloud.ENABLED:                       # Lumen Cloud: website, accounts, teams,
 def home():
     """The public demo opens on the landing page; a self-hosted install opens straight on the console."""
     return FileResponse(os.path.join(STATIC, "home.html" if sandbox.ENABLED else "index.html"))
+
+
+# Self-hosting guides shown inside the documentation page (only these files, read from the repository).
+_GUIDES = {"docker": "deploy/DEPLOY.md", "go-live": "deploy/single/GO-LIVE.md",
+           "aws": "deploy/aws/DEPLOY-AWS.md", "render": "render.yaml"}
+_ROOT = os.path.dirname(STATIC)
+
+if not cloud.ENABLED:                   # in Lumen Cloud the website serves /docs
+    @app.get("/docs", include_in_schema=False)
+    @app.get("/docs/", include_in_schema=False)
+    def docs_page():
+        return FileResponse(os.path.join(STATIC, "docs.html"))
+
+    @app.get("/docs/guides/{name}", include_in_schema=False)
+    def docs_guide(name: str):
+        rel = _GUIDES.get(name)
+        p = rel and os.path.join(_ROOT, *rel.split("/"))
+        if not p or not os.path.isfile(p):
+            raise HTTPException(404, "No such guide")
+        with open(p, encoding="utf-8") as f:
+            return Response(f.read(), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/app")

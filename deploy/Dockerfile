@@ -11,6 +11,11 @@ COPY static ./static
 COPY site ./site
 COPY sdk ./sdk
 COPY tools ./tools
+# self-hosting guides shown on the /docs page
+COPY deploy/DEPLOY.md ./deploy/DEPLOY.md
+COPY deploy/single/GO-LIVE.md ./deploy/single/GO-LIVE.md
+COPY deploy/aws/DEPLOY-AWS.md ./deploy/aws/DEPLOY-AWS.md
+COPY render.yaml ./render.yaml
 USER lumen
 EXPOSE 8100
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

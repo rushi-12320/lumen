@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation · Lumen</title>
+<meta name="description" content="Connect an app to Lumen, read what the console shows and run Lumen on your own server.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%238b9dff' stroke-width='3'/%3E%3Cpath d='M9 18l4-5 4 4 6-7' fill='none' stroke='%232fbf9b' stroke-width='2.5'/%3E%3C/svg%3E">
+<style>
+:root {
+  --paper: #f7f6f1; --card: #fbfaf6; --ink: #16181d; --sub: #545a66; --faint: #8a909b; --rule: #dcdad2; --rule2: #c9c6bb;
+  --indigo: #4b5bd6; --dark: #16181d;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.6 var(--sans); }
+a { color: var(--indigo); }
+kbd { font: 11px var(--mono); border: 1px solid currentColor; border-radius: 3px; padding: 0 5px; margin-left: 8px; opacity: .75; }
+code { font: 13px var(--mono); background: #eceae2; padding: 1px 5px; border-radius: 2px; }
+
+.top { position: sticky; top: 0; z-index: 10; display: grid; grid-template-columns: 260px 1fr 300px; align-items: center;
+  background: var(--paper); border-bottom: 1px solid var(--rule); }
+.top > div, .top > nav { padding: 12px 20px; }
+.logo { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); font-size: 22px; font-weight: 600; letter-spacing: -.3px; }
+.logo small { display: block; font-size: 10px; font-weight: 500; color: var(--faint); letter-spacing: .3px; margin-top: -4px; }
+.topnav { display: flex; justify-content: center; gap: 22px; border-left: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+.topnav a { text-decoration: none; color: var(--sub); }
+.topnav a:hover, .topnav a.on { color: var(--ink); }
+.cta { display: flex; justify-content: flex-end; gap: 8px; }
+.btn { display: inline-flex; align-items: center; padding: 7px 12px; border: 1px solid var(--rule2); background: #fff; color: var(--ink);
+  text-decoration: none; font: 500 14px var(--sans); cursor: pointer; border-radius: 2px; white-space: nowrap; }
+.btn:hover { border-color: var(--ink); }
+.btn.dark { background: var(--dark); color: #fff; border-color: var(--dark); }
+
+.page { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 62px); }
+.side { border-right: 1px solid var(--rule); position: sticky; top: 62px; align-self: start; max-height: calc(100vh - 62px); overflow: auto; padding: 18px 0; }
+.side h4 { margin: 14px 20px 6px; font: 11px var(--mono); text-transform: uppercase; letter-spacing: 1.2px; color: var(--faint); font-weight: 400; }
+.side a { display: block; padding: 5px 20px 5px 18px; color: var(--sub); text-decoration: none; font-size: 14px; border-left: 2px solid transparent; }
+.side a:hover { color: var(--ink); }
+.side a.on { color: var(--ink); border-left-color: var(--ink); background: #efede6; }
+
+main { padding: 40px 48px 80px; max-width: 900px; }
+.eyebrow { font: 12px var(--mono); color: var(--faint); text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 6px; }
+h1 { font-size: 40px; letter-spacing: -1px; font-weight: 500; margin: 0 0 10px; line-height: 1.15; }
+.lead { color: var(--sub); font-size: 17px; margin: 0 0 30px; }
+h2 { font-size: 26px; letter-spacing: -.5px; font-weight: 500; margin: 48px 0 10px; padding-top: 24px; border-top: 1px solid var(--rule); }
+h3 { font-size: 18px; font-weight: 600; margin: 28px 0 8px; }
+h4 { font-size: 15px; font-weight: 600; margin: 20px 0 6px; }
+p, li { color: #2d3139; }
+pre { margin: 12px 0 18px; background: #1b1e24; color: #e7e9ee; padding: 16px 18px; font: 13px/1.6 var(--mono); overflow-x: auto; border-radius: 2px; }
+pre code { background: none; padding: 0; color: inherit; font: inherit; }
+pre .c { color: #8a93a3; } pre .k { color: #a9b4ff; } pre .s { color: #8fe3c5; }
+table { border-collapse: collapse; width: 100%; margin: 12px 0 18px; font-size: 14px; background: var(--card); }
+th, td { border: 1px solid var(--rule2); padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: #efede6; font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0; border: 1px solid var(--rule2); background: var(--card); margin: 14px 0; }
+.cards a { display: block; padding: 18px; text-decoration: none; color: var(--ink); border-right: 1px solid var(--rule2); border-bottom: 1px solid var(--rule2); }
+.cards a:nth-child(2n) { border-right: 0; }
+.cards a:nth-last-child(-n+2) { border-bottom: 0; }
+.cards a:hover { background: #fff; }
+.cards b { display: block; margin-bottom: 2px; }
+.cards span { color: var(--sub); font-size: 14px; }
+.note { border-left: 3px solid var(--indigo); background: #eef0ff; padding: 10px 14px; margin: 14px 0; color: #2d3139; }
+.back { display: inline-block; margin-bottom: 18px; font-size: 14px; text-decoration: none; }
+.guide h1 { font-size: 34px; }
+.guide h2 { font-size: 22px; }
+.muted { color: var(--faint); }
+
+@media (max-width: 1000px) { .top { grid-template-columns: 1fr auto; } .topnav { display: none; } .page { grid-template-columns: 1fr; }
+  .side { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--rule); } main { padding: 28px 18px 60px; } }
+@media (max-width: 640px) { .cards { grid-template-columns: 1fr; } .cards a { border-right: 0 !important; border-bottom: 1px solid var(--rule2) !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div><a class="logo" href="/" aria-label="Lumen home">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><circle cx="16" cy="16" r="11" fill="none" stroke="#4b5bd6" stroke-width="2.6"/><path d="M9 18l4-5 4 4 6-7" fill="none" stroke="#1f9b7c" stroke-width="2.4"/></svg>
+    <span>Lumen<small>open source · self-hosted</small></span></a></div>
+  <nav class="topnav" aria-label="Main">
+    <a href="/#features">Product</a><a href="/#integrations">Integrations</a><a href="/#selfhost">Self-host</a>
+    <a href="/docs" class="on">Docs</a>
+  </nav>
+  <div class="cta">
+    <a class="btn dark" href="/app">Launch demo<kbd>L</kbd></a>
+  </div>
+</header>
+
+<div class="page">
+  <aside class="side" aria-label="Documentation">
+    <h4>Get started</h4>
+    <a href="#quickstart">Quickstart</a>
+    <a href="#concepts">How Lumen works</a>
+    <h4>Send traces</h4>
+    <a href="#python">Python SDK</a>
+    <a href="#otel">OpenTelemetry</a>
+    <a href="#rest">REST API</a>
+    <a href="#scores">Scores &amp; feedback</a>
+    <h4>Use the console</h4>
+    <a href="#tracing">Tracing explorer</a>
+    <a href="#evals">Evaluations</a>
+    <a href="#ci">CI release gate</a>
+    <a href="#prompts">Prompts &amp; playground</a>
+    <a href="#alerts">Alerts &amp; incidents</a>
+    <a href="#approvals">Approvals &amp; audit log</a>
+    <a href="#dashboards">Dashboards</a>
+    <h4>Self-host</h4>
+    <a href="#self-host">Overview</a>
+    <a href="#guide/docker">Docker Compose</a>
+    <a href="#guide/go-live">One server with HTTPS</a>
+    <a href="#guide/render">Render blueprint</a>
+    <a href="#guide/aws">AWS</a>
+    <h4>Reference</h4>
+    <a href="/api-docs" target="_blank" rel="noopener">HTTP API explorer</a>
+    <a href="/sdk/" target="_blank" rel="noopener">SDK download</a>
+  </aside>
+
+  <main>
+    <div id="guide-view" class="guide" hidden>
+      <a class="back" href="#self-host">← Back to the documentation</a>
+      <div id="guide-body"><p class="muted">Loading…</p></div>
+    </div>
+
+    <article id="doc-view">
+      <div class="eyebrow">Documentation</div>
+      <h1>Lumen documentation</h1>
+      <p class="lead">Connect an app, read what the console shows, and run Lumen on your own server.</p>
+
+      <h2 id="quickstart">Quickstart</h2>
+      <ol>
+        <li><a href="/app">Open the console</a> (on this demo, you get a private copy with sample data that resets on its own).</li>
+        <li>In <b>Settings &amp; Keys</b>, create a project and an API key. The <code>lmn_…</code> key is shown once; only its hash is stored.</li>
+        <li>Add two lines to your Python app (below). Every LLM call appears in <b>Traces</b> within seconds, already checked.</li>
+        <li>Open <b>Monitors</b> to see alerts, and <b>Approvals</b> to approve the fixes the ops agent proposes.</li>
+      </ol>
+      <div class="note">New to Lumen? The <a href="/app#/welcome">2-minute guided tour</a> walks through a bad answer being caught and fixed, on sample data.</div>
+
+      <h2 id="concepts">How Lumen works</h2>
+      <div class="cards">
+        <a href="#tracing"><b>Trace</b><span>Every request becomes a trace: a tree of retrieval, tool and model steps with timings, inputs and outputs.</span></a>
+        <a href="#evals"><b>Evaluate</b><span>Each answer is checked for groundedness, leaked personal data, prompt injection and more. People rate answers too.</span></a>
+        <a href="#alerts"><b>Alert</b><span>When quality drops, an incident opens with one plain sentence: what dropped, by how much, and the likely cause.</span></a>
+        <a href="#approvals"><b>Fix</b><span>The ops agent proposes a fix. Nothing changes until a named person approves it, and the approval is logged.</span></a>
+      </div>
+
+      <h2 id="python">Python SDK</h2>
+      <p>Standard library only, Python 3.8+. <code>init()</code> traces every call of the OpenAI, Anthropic and Google Gemini libraries
+        (normal, async and streaming), and of providers used through the <code>openai</code> package (Azure OpenAI, Groq, Together,
+        DeepSeek, vLLM, Ollama). Traces are sent in the background; a problem inside Lumen never breaks your app.</p>
+      <p>Install it from your own Lumen server:</p>
+<pre id="pip">pip install <span class="js-host">https://your-lumen</span>/sdk/<span id="wheel">lumen_llm_sdk-…-py3-none-any.whl</span></pre>
+<pre><span class="k">import</span> lumen_sdk
+lumen_sdk.init(api_key=<span class="s">"lmn_…"</span>, host=<span class="s">"<span class="js-host">https://your-lumen</span>"</span>)   <span class="c"># or set LUMEN_API_KEY and LUMEN_HOST</span>
+
+<span class="c"># one request = one trace; LLM calls inside become its spans</span>
+<span class="k">with</span> lumen_sdk.trace(<span class="s">"rag_answer"</span>, input=question, user_id=user_id) <span class="k">as</span> t:
+    <span class="k">with</span> t.span(<span class="s">"retrieval"</span>, name=<span class="s">"kb_search"</span>, input=question) <span class="k">as</span> s:
+        s.output = docs                               <span class="c"># turns on the groundedness check</span>
+    answer = client.chat.completions.create(model=<span class="s">"gpt-4o-mini"</span>, messages=messages)
+    t.output = answer.choices[0].message.content
+
+<span class="c"># or: every call of a function is one trace</span>
+@lumen_sdk.observe(<span class="s">"classify"</span>)
+<span class="k">def</span> classify(text): ...
+
+tpl = lumen_sdk.get_prompt(<span class="s">"rag_answer"</span>)   <span class="c"># the production prompt from the registry</span></pre>
+      <p>The package is called <code>lumen-llm-sdk</code> and you import <code>lumen_sdk</code>. You can also copy the single file:
+        <code>curl -O <span class="js-host">https://your-lumen</span>/sdk/lumen_sdk.py</code>. Put the key in your app's secret store or the
+        <code>LUMEN_API_KEY</code> environment variable, not in code. Set your real model prices in <b>Settings &amp; Keys</b> so cost per request is right.</p>
+
+      <h2 id="otel">OpenTelemetry (any language)</h2>
+      <p>Any OpenTelemetry exporter can send to Lumen: JavaScript/TypeScript, Go, Java and .NET apps, LangChain and LlamaIndex
+        (through OpenInference or OpenLLMetry) and the Vercel AI SDK. Lumen reads the OpenTelemetry GenAI conventions
+        (<code>gen_ai.*</code>), OpenInference, OpenLLMetry and the Vercel AI SDK's attributes.</p>
+<pre>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<span class="js-host">https://your-lumen</span>/v1/otlp/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_HEADERS=x-lumen-key=lmn_…</pre>
+      <p>Protobuf and JSON are accepted, compressed or not. Spans of one request that arrive in different batches are joined into one
+        trace when the request's top-level span arrives (or after 15 seconds).</p>
+
+      <h2 id="rest">REST API</h2>
+      <p>Every <code>/v1/</code> endpoint takes the header <code>X-Lumen-Key</code>. The full list of the console's own endpoints is in the
+        <a href="/api-docs" target="_blank" rel="noopener">HTTP API explorer</a>.</p>
+      <table>
+        <tr><th>Endpoint</th><th>What it does</th></tr>
+        <tr><td><code>POST /v1/traces</code></td><td>1 to 1,000 traces per call: <code>{"traces": [{"name", "input", "output", "model", "latency_ms", "tokens_in", "tokens_out", "spans": [...], "metadata": {...}}]}</code>.</td></tr>
+        <tr><td><code>POST /v1/otlp/v1/traces</code></td><td>OpenTelemetry trace export (OTLP over HTTP). See <a href="#otel">OpenTelemetry</a>.</td></tr>
+        <tr><td><code>POST /v1/scores</code></td><td>Your app's own scores, such as user feedback. See <a href="#scores">Scores</a>.</td></tr>
+        <tr><td><code>POST /v1/experiments</code></td><td>Score a batch of outputs against a dataset and run the release gate (for CI).</td></tr>
+        <tr><td><code>GET /v1/prompts/{name}</code></td><td>The prompt with the label <code>production</code> (or <code>?label=</code> / <code>?version=</code>).</td></tr>
+        <tr><td><code>GET /v1/datasets/{name}</code></td><td>A dataset's items, for running your app on them in CI.</td></tr>
+      </table>
+<pre>curl -X POST <span class="js-host">https://your-lumen</span>/v1/traces -H "X-Lumen-Key: lmn_…" -H "Content-Type: application/json" \
+  -d '{"traces":[{"name":"hello","input":"Hi","output":"Hello!","model":"my-model","latency_ms":420}]}'</pre>
+      <p>Errors: <code>401</code> bad or missing key · <code>400</code> or <code>422</code> bad body.</p>
+
+      <h2 id="scores">Scores and feedback</h2>
+      <p>Record what users thought of an answer, or any score your app computes. A score may arrive before its trace.</p>
+<pre>lumen_sdk.score(trace_id, <span class="s">"user_feedback"</span>, <span class="s">1</span>)
+
+<span class="c"># or over HTTP</span>
+curl -X POST <span class="js-host">https://your-lumen</span>/v1/scores -H "X-Lumen-Key: lmn_…" -H "Content-Type: application/json" \
+  -d '{"trace_id":"…","name":"user_feedback","value":1,"comment":"helpful"}'</pre>
+      <p>In the console, <a href="/app#/review">Human review</a> is a queue for rating answers with keyboard shortcuts.</p>
+
+      <h2 id="tracing">Tracing explorer</h2>
+      <p><a href="/app#/traces">Traces</a> lists every request. Search with filters such as <code>latency:&gt;2 failed:groundedness</code>,
+        narrow down with the facet counts, see problems over time, and save views you use often. Open a trace to see its step tree with
+        timings, inputs, outputs and raw JSON; press <kbd>J</kbd>/<kbd>K</kbd> to move between traces.</p>
+      <p><a href="/app#/sessions">Sessions</a> shows a whole conversation as a chat, <b>Users</b> shows each user's traces, cost, problems and
+        feedback, and <b>Topics</b> groups what people ask about and ranks the topics your bot handles worst.</p>
+
+      <h2 id="evals">Evaluations</h2>
+      <p>Every trace is checked as it arrives: <i>not empty, valid JSON, personal data leak, prompt injection, refusal, toxicity,
+        groundedness</i> (for RAG, against the retrieved documents) and <i>latency SLO</i>. No hosted LLM key is needed.</p>
+      <p><b>Custom evaluators</b>: write a rule (for example "never promise a callback"), test it on recent traffic, and every new trace is scored with it.
+        <b>Datasets</b> are built from real traces or uploaded, and <b>experiments</b> run a model or prompt version over a dataset with exact-match,
+        F1 and the checks above. An optional LLM-as-judge runs on your own model and only after a person approves the job.</p>
+
+      <h2 id="ci">CI release gate</h2>
+      <p>Your CI runs the new version over a dataset and calls <code>POST /v1/experiments</code>. The gate passes only when the new version is
+        at least as good as the baseline.</p>
+<pre>python tools/lumen_gate.py gate --host <span class="js-host">https://your-lumen</span> --key $LUMEN_KEY ...</pre>
+
+      <h2 id="prompts">Prompts and playground</h2>
+      <p>Keep prompt versions in the registry and give one the label <code>production</code>; your app reads it with
+        <code>lumen_sdk.get_prompt()</code>, so a rollback needs no deploy. The playground runs prompt versions side by side on the same
+        question and shows which one passes the checks, and at what cost.</p>
+
+      <h2 id="alerts">Alerts and incidents</h2>
+      <p>New projects start with rules for error rate, p95 latency, personal data in outputs, injection attempts and hourly cost. When one
+        fires, an incident opens with a plain sentence such as <i>"Answers backed by the help center fell to 67%"</i>, the likely cause and when it
+        started. The ops agent then investigates: it compares prompt versions, collects failing traces into a regression dataset and proposes a remedy.</p>
+
+      <h2 id="approvals">Approvals and audit log</h2>
+      <p>Agents never change anything on their own. A proposal (for example a rollback to the previous prompt version) waits in
+        <b>Approvals</b> until a person approves or rejects it, with their name. After a fix, Lumen measures new answers and shows before and after.
+        Every approval and change is written to a tamper-evident log chained with SHA-256, so any edit to history is detectable.</p>
+
+      <h2 id="dashboards">Dashboards</h2>
+      <p><a href="/app#/dashboards">Dashboards</a> chart any metric, split by route, model, prompt version or user, over any search.
+        For example p95 latency by model takes three clicks.</p>
+
+      <h2 id="self-host">Self-hosting</h2>
+      <p>Lumen runs as one service with one SQLite file. Personal data is masked before it is stored, and optional LLM jobs use your own
+        Ollama and wait for approval. Pick the guide that fits:</p>
+      <div class="cards">
+        <a href="#guide/docker"><b>Docker Compose</b><span>Lumen behind Caddy with automatic HTTPS and a password on the web UI.</span></a>
+        <a href="#guide/go-live"><b>One server with HTTPS</b><span>A single VM with HTTPS, backups and restore.</span></a>
+        <a href="#guide/render"><b>Render blueprint</b><span>The public demo setup, one click on Render.</span></a>
+        <a href="#guide/aws"><b>AWS</b><span>Run Lumen on Amazon Web Services.</span></a>
+      </div>
+<pre><span class="c"># Docker, quickest start</span>
+cd lumen/deploy
+cp .env.example .env   <span class="c"># your domain + UI password</span>
+docker compose up -d --build</pre>
+    </article>
+  </main>
+</div>
+
+<script>
+(() => {
+  const host = location.origin;
+  document.querySelectorAll(".js-host").forEach(e => e.textContent = host);
+  fetch("/sdk/").then(r => r.ok ? r.text() : "").then(t => {
+    const m = /href="([^"#]+\.whl)/.exec(t); if (m) document.getElementById("wheel").textContent = m[1];
+  }).catch(() => {});
+
+  // --- a small Markdown renderer for the self-hosting guides (headings, lists, code, tables, links) ---
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<a href="${guideLink(u)}">${t}</a>`);
+  const GUIDE_FILES = { "DEPLOY.md": "docker", "GO-LIVE.md": "go-live", "DEPLOY-AWS.md": "aws", "render.yaml": "render" };
+  const guideLink = u => {
+    if (/^(https?:|mailto:|#)/.test(u)) return u.replace(/"/g, "%22");
+    const g = GUIDE_FILES[u.split("/").pop().split("#")[0]];
+    return g ? "#guide/" + g : "#self-host";
+  };
+  function md(src) {
+    const L = src.replace(/\r/g, "").split("\n"), out = [];
+    let i = 0;
+    while (i < L.length) {
+      const l = L[i];
+      if (/^\s*```/.test(l)) {
+        const ind = l.match(/^\s*/)[0].length, buf = []; i++;
+        while (i < L.length && !/^\s*```/.test(L[i])) buf.push(L[i++].slice(ind)); i++;
+        out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue;
+      }
+      let m;
+      if ((m = /^(#{1,4})\s+(.*)/.exec(l))) { const n = m[1].length; out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
+      if (/^\s*\|.*\|\s*$/.test(l)) {
+        const rows = []; while (i < L.length && /^\s*\|.*\|\s*$/.test(L[i])) rows.push(L[i++]);
+        const cells = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+        let h = "<table>";
+        rows.forEach((r, k) => { if (/^[\s|:-]+$/.test(r)) return; const t = k === 0 ? "th" : "td";
+          h += "<tr>" + cells(r).map(c => `<${t}>${inline(c)}</${t}>`).join("") + "</tr>"; });
+        out.push(h + "</table>"); continue;
+      }
+      if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+        const ordered = /^\s*\d+\./.test(l), items = [];
+        while (i < L.length && (/^\s*([-*]|\d+\.)\s+/.test(L[i]) || (/^\s{2,}\S/.test(L[i]) && !/^\s*```/.test(L[i])))) {
+          if (/^\s*([-*]|\d+\.)\s+/.test(L[i]) && !/^\s{3,}/.test(L[i])) items.push(L[i].replace(/^\s*([-*]|\d+\.)\s+/, ""));
+          else items[items.length - 1] += " " + L[i].trim();
+          i++;
+          // a code block indented under a list item stays inside that item
+          if (i < L.length && /^\s{2,}```/.test(L[i])) {
+            const ind = L[i].match(/^\s*/)[0].length, buf = []; i++;
+            while (i < L.length && !/^\s*```/.test(L[i])) buf.push(L[i++].slice(ind)); i++;
+            items[items.length - 1] += "\u0000" + buf.join("\n");
+          }
+        }
+        const li = items.map(t => { const [txt, ...codes] = t.split("\u0000");
+          return "<li>" + inline(txt) + codes.map(c => `<pre><code>${esc(c)}</code></pre>`).join("") + "</li>"; });
+        out.push(`<${ordered ? "ol" : "ul"}>${li.join("")}</${ordered ? "ol" : "ul"}>`); continue;
+      }
+      if (!l.trim()) { i++; continue; }
+      const buf = [];
+      while (i < L.length && L[i].trim() && !/^(#{1,4}\s|\s*```|\s*\||\s*([-*]|\d+\.)\s)/.test(L[i])) buf.push(L[i++]);
+      out.push(`<p>${inline(buf.join(" "))}</p>`);
+    }
+    return out.join("\n");
+  }
+
+  // --- views: #guide/<name> shows a guide, anything else the documentation ---
+  const docView = document.getElementById("doc-view"), guideView = document.getElementById("guide-view"),
+        guideBody = document.getElementById("guide-body"), sideLinks = [...document.querySelectorAll(".side a[href^='#']")];
+  const TITLES = { docker: "Docker Compose", "go-live": "One server with HTTPS", render: "Render blueprint", aws: "AWS" };
+  let shownGuide = null;
+  async function route() {
+    const g = /^#guide\/([\w-]+)$/.exec(location.hash);
+    if (g) {
+      docView.hidden = true; guideView.hidden = false; scrollTo(0, 0);
+      mark("#guide/" + g[1]);
+      if (shownGuide === g[1]) return;
+      shownGuide = g[1]; guideBody.innerHTML = '<p class="muted">Loading…</p>';
+      document.title = (TITLES[g[1]] || "Guide") + " · Lumen docs";
+      try {
+        const r = await fetch("/docs/guides/" + encodeURIComponent(g[1]));
+        if (!r.ok) throw new Error(r.status);
+        const text = await r.text();
+        guideBody.innerHTML = g[1] === "render"
+          ? `<div class="eyebrow">Self-host</div><h1>Render blueprint</h1>
+             <p>Deploy the public demo on Render: in the Render dashboard choose <b>New → Blueprint</b> and pick your copy of the repository,
+             or set the same values on an existing web service. This is the <code>render.yaml</code> file it uses:</p>
+             <pre><code>${esc(text)}</code></pre>`
+          : '<div class="eyebrow">Self-host</div>' + md(text);
+      } catch (e) {
+        shownGuide = null;
+        guideBody.innerHTML = '<p>This guide could not be loaded. <a href="#self-host">Back to the documentation</a>.</p>';
+      }
+      return;
+    }
+    if (!docView.hidden) return;
+    guideView.hidden = true; docView.hidden = false; shownGuide = null; document.title = "Documentation · Lumen";
+    const t = location.hash && document.getElementById(location.hash.slice(1));
+    if (t) t.scrollIntoView(); else scrollTo(0, 0);
+  }
+  addEventListener("hashchange", route); route();
+
+  // Side menu: mark the section in view.
+  function mark(h) { sideLinks.forEach(a => a.classList.toggle("on", a.getAttribute("href") === h)); }
+  const secs = sideLinks.map(a => document.getElementById(a.getAttribute("href").slice(1))).filter(Boolean);
+  addEventListener("scroll", () => {
+    if (docView.hidden) return;
+    let cur = secs[0]; for (const s of secs) if (s.getBoundingClientRect().top < 120) cur = s;
+    mark("#" + cur.id);
+  }, { passive: true });
+
+  document.addEventListener("keydown", e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input,textarea,select")) return;
+    if (e.key.toLowerCase() === "l") { e.preventDefault(); location.href = "/app"; }
+  });
+})();
+</script>
+</body>
+</html>

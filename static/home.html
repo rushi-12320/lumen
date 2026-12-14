@@ -135,7 +135,7 @@ footer a { color: var(--sub); }
   <nav class="topnav" aria-label="Main">
     <a href="#features">Product</a><a href="#integrations">Integrations</a><a href="#selfhost">Self-host</a>
     <a href="#changelog-rail" data-scroll-rail>Changelog</a>
-    <a href="https://github.com/rushi-12320/lumen#readme" target="_blank" rel="noopener">Docs</a>
+    <a href="/docs">Docs</a>
   </nav>
   <div class="cta">
     <a class="btn dark" href="/app">Launch demo<kbd>L</kbd></a>
@@ -163,10 +163,10 @@ footer a { color: var(--sub); }
     </section>
     <section class="links">
       <h4>Self-hosting guides</h4>
-      <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/DEPLOY.md" target="_blank" rel="noopener">Docker Compose</a>
-      <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/single/GO-LIVE.md" target="_blank" rel="noopener">One server with HTTPS</a>
-      <a href="https://github.com/rushi-12320/lumen/blob/main/render.yaml" target="_blank" rel="noopener">Render blueprint</a>
-      <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/aws/DEPLOY-AWS.md" target="_blank" rel="noopener">AWS</a>
+      <a href="/docs#guide/docker">Docker Compose</a>
+      <a href="/docs#guide/go-live">One server with HTTPS</a>
+      <a href="/docs#guide/render">Render blueprint</a>
+      <a href="/docs#guide/aws">AWS</a>
     </section>
     <section class="links">
       <h4>Try in the demo</h4>
@@ -186,7 +186,7 @@ footer a { color: var(--sub); }
         <p class="lead">Lumen traces every AI call and agent step your team ships, checks each answer for made-up facts, leaked personal data and prompt injection, and tells you in plain words when quality drops and why. Its ops agent proposes the fix; a person approves it.</p>
         <div class="row">
           <a class="btn dark lg" href="/app#/welcome">Start the tour<kbd>T</kbd></a>
-          <a class="btn lg" href="https://github.com/rushi-12320/lumen#readme" target="_blank" rel="noopener">Documentation<kbd>D</kbd></a>
+          <a class="btn lg" href="/docs">Documentation<kbd>D</kbd></a>
           <a class="btn lg" href="/app">Open the live demo<kbd>L</kbd></a>
         </div>
       </div>
@@ -266,10 +266,10 @@ cp .env.example .env   <span class="c"># your domain + UI password</span>
 docker compose up -d --build
 <span class="c"># open https://your-domain (HTTPS is automatic)</span></pre></div>
         <div class="links" style="display:flex;flex-direction:column;justify-content:center">
-          <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/DEPLOY.md" target="_blank" rel="noopener">Docker Compose guide →</a>
-          <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/single/GO-LIVE.md" target="_blank" rel="noopener">One server with HTTPS and backups →</a>
-          <a href="https://github.com/rushi-12320/lumen/blob/main/render.yaml" target="_blank" rel="noopener">Render blueprint →</a>
-          <a href="https://github.com/rushi-12320/lumen/blob/main/deploy/aws/DEPLOY-AWS.md" target="_blank" rel="noopener">AWS →</a>
+          <a href="/docs#guide/docker">Docker Compose guide →</a>
+          <a href="/docs#guide/go-live">One server with HTTPS and backups →</a>
+          <a href="/docs#guide/render">Render blueprint →</a>
+          <a href="/docs#guide/aws">AWS →</a>
         </div>
       </div>
     </section>
@@ -312,7 +312,7 @@ docker compose up -d --build
     l: () => location.href = "/app",
     t: () => location.href = "/app#/welcome",
     g: () => window.open("https://github.com/rushi-12320/lumen", "_blank", "noopener"),
-    d: () => window.open("https://github.com/rushi-12320/lumen#readme", "_blank", "noopener"),
+    d: () => location.href = "/docs",
   };
   document.addEventListener("keydown", e => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input,textarea,select")) return;
